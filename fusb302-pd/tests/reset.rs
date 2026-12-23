@@ -10,8 +10,9 @@ use embedded_hal_async::{
 };
 use fusb302_pd::{
     config::Error,
+    port::{Board, Inspection, restore as reset},
     snapshot::{Snapshot, snapshot},
-    startup::{Diagnostic, reset},
+    startup::Diagnostic,
 };
 
 // DS Table 16.
@@ -156,7 +157,18 @@ fn ready<T>(future: impl Future<Output = T>) -> T {
 }
 
 fn restore(chip: &mut Chip) -> Result<Snapshot, Error<ErrorKind>> {
-    ready(reset(chip, values(), MDAC))
+    let board = Board {
+        baseline: values(),
+        measure: MDAC,
+        sink_tx_ok: 17,
+        stale_sink_tx_ng: true,
+        inspection: Inspection {
+            pin: 1,
+            switches0: 0x24,
+            sink_tx_ok: 32,
+        },
+    };
+    ready(reset(chip, &board))
 }
 
 #[test]

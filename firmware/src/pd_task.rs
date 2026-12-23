@@ -109,8 +109,10 @@ pub async fn run(mut input: hc32f460_hal::exti::ExtiInput, pc13: InputPin, early
                 pd_trial::run(&mut observation, report).await;
             }
         }
-        // However the sink ended: startup check, session or silent restart.
-        pd_trial::settle(&mut observation).await;
+        // A session settles the controller itself; the startup check does not.
+        if observation.restore_unverified && !bus_failed() {
+            pd_trial::settle(&mut observation).await;
+        }
     } else if let Some(released) = released {
         sniff(&mut observation, released).await;
     }
@@ -466,7 +468,7 @@ fn sniff_stop(
 
 /// Record a configuration failure; only a bus error latches the bus here. After
 /// `Phase::Verify` the caller resets the controller or latches the bus.
-pub fn cc_failure(
+fn cc_failure(
     observation: &mut pd::Observation,
     bus: &mut hc32f460_hal::i2c::I2c3,
     error: pd_cc::Error<hc32f460_hal::i2c::Error>,
