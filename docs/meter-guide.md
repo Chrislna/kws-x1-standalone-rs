@@ -1129,6 +1129,9 @@ scrolls (OK) through the parts; a long offer takes two screens.
   - The `EPR: …` states listed under the
     [PD Profiles](#6-pd-profiles) hint row.
   - `NO PD SESSION`, `NO OFFER YET`.
+  - `PD STOPPED, ERROR xxxx`: PD ended with an error before the first offer.
+    Save a snapshot and reconnect the meter. In the 5 A cable test, Back
+    restarts it.
 - **`KEEP:---- GAP:----MS`** (last row, in EPR mode): how many keep-alives
   the meter sent, and the longest gap between two PD messages it saw, in ms.
 

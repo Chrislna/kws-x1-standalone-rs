@@ -1,6 +1,6 @@
 //! Charger page: what the Source said about itself.
 
-use super::{Observation, decimal3, decimal4, hex, hex8, put};
+use super::{Observation, Phase, decimal3, decimal4, hex, hex8, put};
 use firmware_core::pd_sniff::{Row, SINK_PDO_COLUMNS};
 
 /// Sections of the charger list: with a sink session the capabilities (two
@@ -371,6 +371,13 @@ fn capability_rows(observation: &Observation) -> [[u8; SINK_PDO_COLUMNS]; 16] {
     };
     let Some(caps) = observation.capabilities.filter(|caps| caps.count > 0) else {
         put(&mut rows[1], b"NO OFFER YET");
+        if matches!(observation.phase, Phase::Failed | Phase::Guarded) {
+            put(&mut rows[1], b"PD STOPPED, ERROR ----");
+            super::hex(&mut rows[1], 18, observation.rx_error.into());
+        }
+        if observation.cable_test {
+            put(&mut rows[2], b"BACK ENDS 5A CABLE TEST");
+        }
         return rows;
     };
     let live = &caps.objects[..usize::from(caps.count)];
