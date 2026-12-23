@@ -889,11 +889,14 @@ async fn main(spawner: Spawner) {
     unsafe {
         core::ptr::write_bytes(framebuffer(), 0, firmware_core::panel::PIXELS);
     }
-    // Migrate only legacy logs in the energy pair before any display DMA or
-    // bus transfer runs (the PD task waits for `pd_task::STARTED`). No blanket
+    let (mut store, mut settings) = settings_store::Store::open_for_boot();
+    settings.prepare_protocols();
+    // Prepare the energy pair before any display DMA or bus transfer runs (the
+    // PD task waits for `pd_task::STARTED`): old logs, and the stock counter if
+    // energy memory is on. No blanket
     // cleanup of other occupied sectors.
     let (energy_store, energy_save_status) = if upper_installed {
-        energy_store::open()
+        energy_store::open(settings.energy_memory.seconds().is_some())
     } else {
         (None, energy_store::Status::Occupied)
     };
@@ -903,8 +906,6 @@ async fn main(spawner: Spawner) {
     // and the carried Quick Charge result are cleared here, before any task:
     // the flash write masks interrupts, which must not happen in the PD
     // session's start window, when the charger asks the cable question.
-    let (mut store, mut settings) = settings_store::Store::open_for_boot();
-    settings.prepare_protocols();
     let requested = settings.next_boot;
     let resume = settings.resume;
     // A normal new attachment must not inherit another charger's results.

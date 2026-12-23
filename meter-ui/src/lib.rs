@@ -401,7 +401,7 @@ fn tab_style(tab: Tab, passthrough: bool) -> (&'static str, Rgb565) {
 
 /// Small text buffer for formatted numbers and labels; writes past the end are dropped.
 struct Label {
-    bytes: [u8; 32],
+    bytes: [u8; 36],
     len: usize,
 }
 
@@ -419,7 +419,7 @@ impl Label {
 
     fn new() -> Self {
         Self {
-            bytes: [0; 32],
+            bytes: [0; 36],
             len: 0,
         }
     }
