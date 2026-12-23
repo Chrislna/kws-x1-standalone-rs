@@ -272,9 +272,13 @@ and all registers are verified: Rd on, nothing acknowledged. The shared bus then
 open and measuring goes on. The bus is latched only if a transfer or this check fails.
 A startup CC check that leaves the controller uncertain ends the same way. PD stays
 ended until the next boot. Under a contract the charger no longer gets a GoodCRC, so
-it may send a Hard Reset and cycle VBUS. Passthrough is never reset, because that
-would put Rd back beside the device's own: an uncertain controller there still latches
-the bus.
+it may send a Hard Reset and cycle VBUS.
+
+Every sink boot starts with the same reset, because the controller can keep its
+registers through a power loss that is long enough to restart the meter. If the check
+fails at boot, PD stays off and the bus open. Passthrough is never reset, at boot or
+later, because that would put Rd back beside the device's own: an uncertain controller
+there still latches the bus.
 
 Sink-initiated AMS normally requires a quiet line, empty RX FIFO and, under PD3,
 SinkTxOK. **The board explicitly retains a nonstandard stale-SinkTxNG override**

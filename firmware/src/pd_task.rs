@@ -124,10 +124,16 @@ pub async fn run(input: hc32f460_hal::exti::ExtiInput, pc13: InputPin, early: pd
         // The timeout also publishes the input's level, without an edge.
         let asked = crate::PD_COMMANDS.wait_restart();
         let asked = embassy_time::with_timeout(crate::METER_READ_PERIOD, asked).await;
-        if asked.is_ok()
-            && let Some(report) = startup
-        {
-            restart_charger(&mut observation, report).await;
+        if asked.is_ok() && sink_mode {
+            if let Some(report) = startup {
+                restart_charger(&mut observation, report).await;
+            }
+            // Nothing was sent, so the charger needs no reset: start over alone.
+            if startup.is_none() || observation.phase == pd::Phase::Guarded {
+                #[cfg(feature = "charging-logs")]
+                crate::logger::prepare_restart().await;
+                cortex_m::peripheral::SCB::sys_reset();
+            }
         }
     }
 }
@@ -477,27 +483,29 @@ fn cc_failure(
     }
 }
 
-/// Sink mode: the one-shot CC diagnostic on the power-on configuration.
-async fn sink_session(observation: &mut pd::Observation) -> Option<pd_cc::Report> {
-    let mut guard = I2C3.lock().await;
+/// The controller on its power-on baseline, whatever a short power loss left in it.
+/// Sink mode only: the reset puts Rd back on both CCs.
+async fn reset_controller(observation: &mut pd::Observation) -> Option<pd::Snapshot> {
     if bus_failed() {
         observation.phase = pd::Phase::Skipped;
         return None;
     }
+    observation.snapshot = pd_trial::reset_controller(observation).await;
+    // Other values than this board's controller has after a reset: leave it alone.
+    if observation.phase == pd::Phase::Verify {
+        observation.phase = pd::Phase::Guarded;
+    }
+    observation.snapshot
+}
+
+/// Sink mode: the one-shot CC diagnostic on the power-on configuration.
+async fn sink_session(observation: &mut pd::Observation) -> Option<pd_cc::Report> {
+    let snapshot = reset_controller(observation).await?;
+    let mut guard = I2C3.lock().await;
     let Some(bus) = guard.as_mut() else {
         observation.phase = pd::Phase::Skipped;
         return None;
     };
-    let snapshot = match pd::snapshot(bus).await {
-        Ok(snapshot) => snapshot,
-        Err(failure) => {
-            observation.failed_register = failure.register;
-            observation.phase = pd::Phase::Failed;
-            note_bus_failure(bus, failure.source);
-            return None;
-        }
-    };
-    observation.snapshot = Some(snapshot);
     observation.phase = pd::Phase::Measuring;
     store_observation(observation);
     let mut delay = embassy_time::Delay;

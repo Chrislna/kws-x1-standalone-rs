@@ -523,17 +523,22 @@ async fn transition_to_default(observation: &mut pd::Observation, code: u8) {
 /// Put the controller back to its checked power-on baseline: Rd on, nothing
 /// acknowledged. Only then may others keep using the bus.
 pub async fn settle(observation: &mut pd::Observation) -> bool {
+    observation.post_snapshot = reset_controller(observation).await;
+    observation.restore_unverified = observation.post_snapshot.is_none();
+    if observation.restore_unverified {
+        BUS_LATCH.fail();
+    }
+    observation.post_snapshot.is_some()
+}
+
+/// Also needed at boot: the controller can keep its registers through a power loss
+/// that is long enough to restart the meter.
+pub async fn reset_controller(observation: &mut pd::Observation) -> Option<pd::Snapshot> {
     match port::restore(SharedBus, &BOARD).await {
-        Ok(after) => {
-            observation.post_snapshot = Some(after);
-            observation.restore_unverified = false;
-            true
-        }
+        Ok(snapshot) => Some(snapshot),
         Err(error) => {
             config_fault(observation, &error);
-            observation.restore_unverified = true;
-            BUS_LATCH.fail();
-            false
+            None
         }
     }
 }
