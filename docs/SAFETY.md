@@ -147,6 +147,16 @@ to restart the source as at attach. The PHY refuses it once anything was
 received. The checked transition-to-default follows. If the voltage drop
 or return cannot be verified, the meter reports the failed stage and
 requires a replug; it does not retry the reset.
+
+One case needs no drop. After the restart into a silent boot or the scan's PD
+part, the receiver stays on for 2 s with nothing acknowledged. A charger that
+keeps VBUS up but still sends a valid message in that time has no contract: it
+offers its capabilities again, or the unanswered message ends in its own Hard
+Reset. The meter then restores the checked baseline and resets itself instead
+of asking for a replug. A steady VBUS without messages still stops. So do the
+5 A cable test, which needs the power cycle, and a normal boot, where a
+charger's own Hard Resets could repeat this without end.
+
 The full scan retains QC, then runs read-only SCP and FCP identification
 and checks AFC at 5 V, 9 V and 12 V. It saves the current stage and completed results
 (including available SCP ratings) for source restarts and the PD/cable boot.
