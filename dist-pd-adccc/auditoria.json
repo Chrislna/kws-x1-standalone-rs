@@ -1,0 +1,47 @@
+{
+  "sha256": "27b0ff3d863f35cb35bded2ed0c0428af515c5cd523910209fa3ad6ea7a86382",
+  "payload_bytes": 210496,
+  "erase_sectors": 26,
+  "erase_envelope": [
+    65536,
+    278528
+  ],
+  "initial_sp": 536932096,
+  "reset_vector": 66177,
+  "systick_vector": 67857,
+  "custom_irq_lines": [
+    1,
+    4,
+    13,
+    31,
+    38,
+    39,
+    40,
+    41,
+    86,
+    87,
+    88,
+    110,
+    111,
+    112,
+    113,
+    116
+  ],
+  "application_bytes": 209916,
+  "application_sha256": "98836838ca77e7039478c01b8047941bb74b2a181ad1d8771ab26af3162cedf5",
+  "unused_content_bytes": 0,
+  "descriptor_bytes": 16,
+  "release": {
+    "unpacker_bytes": 24756,
+    "main_bytes": 209048,
+    "main_unused_bytes": 868,
+    "main_packed_bytes": 133956,
+    "upper_bytes": 130704,
+    "upper_packed_bytes": 0,
+    "upper_unused_bytes": 368,
+    "container_unused_bytes": 51204,
+    "erase_margin_bytes": 0,
+    "usb_upper_bytes": 130704
+  },
+  "status": "structural audit passed; hardware not validated"
+}

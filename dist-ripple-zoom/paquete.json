@@ -1,0 +1,48 @@
+{
+  "sha256": "977bf493dc593334052679a621e4a3b1a0566e012fe58b716f8cc1318ebcf274",
+  "payload_bytes": 210496,
+  "erase_sectors": 26,
+  "erase_envelope": [
+    65536,
+    278528
+  ],
+  "initial_sp": 536932096,
+  "reset_vector": 66177,
+  "systick_vector": 67861,
+  "custom_irq_lines": [
+    1,
+    4,
+    13,
+    31,
+    38,
+    39,
+    40,
+    41,
+    86,
+    87,
+    88,
+    110,
+    111,
+    112,
+    113,
+    116
+  ],
+  "application_bytes": 209915,
+  "application_sha256": "82bbce495fc15a8035569932b5f754a9910e9c6e3802fdcf1eae090811375e63",
+  "unused_content_bytes": 1,
+  "descriptor_bytes": 16,
+  "release": {
+    "unpacker_bytes": 24756,
+    "main_bytes": 209608,
+    "main_unused_bytes": 308,
+    "main_packed_bytes": 134327,
+    "upper_bytes": 131008,
+    "upper_packed_bytes": 0,
+    "upper_unused_bytes": 64,
+    "container_unused_bytes": 50832,
+    "erase_margin_bytes": 0,
+    "usb_upper_bytes": 131008
+  },
+  "candidate": "dist-ripple-zoom/firmware.X1C",
+  "status": "prepared, not flashed"
+}

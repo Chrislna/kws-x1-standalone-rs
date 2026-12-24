@@ -1,0 +1,48 @@
+{
+  "sha256": "af749175ec4f6682850600d0fbbef460b571083bf523a2470eabfe598e4139bb",
+  "payload_bytes": 210496,
+  "erase_sectors": 26,
+  "erase_envelope": [
+    65536,
+    278528
+  ],
+  "initial_sp": 536932096,
+  "reset_vector": 66177,
+  "systick_vector": 67861,
+  "custom_irq_lines": [
+    1,
+    4,
+    13,
+    31,
+    38,
+    39,
+    40,
+    41,
+    86,
+    87,
+    88,
+    110,
+    111,
+    112,
+    113,
+    116
+  ],
+  "application_bytes": 209915,
+  "application_sha256": "1b52fa5ea5f9889331807431a2e40f9ac44d44be4463b50eb4f0623f8fc401e6",
+  "unused_content_bytes": 1,
+  "descriptor_bytes": 16,
+  "release": {
+    "unpacker_bytes": 24756,
+    "main_bytes": 209688,
+    "main_unused_bytes": 228,
+    "main_packed_bytes": 134439,
+    "upper_bytes": 131028,
+    "upper_packed_bytes": 0,
+    "upper_unused_bytes": 44,
+    "container_unused_bytes": 50720,
+    "erase_margin_bytes": 0,
+    "usb_upper_bytes": 131028
+  },
+  "candidate": "dist-ripple-fast/firmware.X1C",
+  "status": "prepared, not flashed"
+}

@@ -1,0 +1,48 @@
+{
+  "sha256": "8b8f32586b6a6f7c464d6c311bf61971610f20df80a76620f3c24fbeb16b8cd7",
+  "payload_bytes": 210496,
+  "erase_sectors": 26,
+  "erase_envelope": [
+    65536,
+    278528
+  ],
+  "initial_sp": 536932096,
+  "reset_vector": 66177,
+  "systick_vector": 67857,
+  "custom_irq_lines": [
+    1,
+    4,
+    13,
+    31,
+    38,
+    39,
+    40,
+    41,
+    86,
+    87,
+    88,
+    110,
+    111,
+    112,
+    113,
+    116
+  ],
+  "application_bytes": 209915,
+  "application_sha256": "da8a6368d6c5d96bb705d02c69c523a726519325b51c30a79076c58d1ee9e670",
+  "unused_content_bytes": 1,
+  "descriptor_bytes": 16,
+  "release": {
+    "unpacker_bytes": 24756,
+    "main_bytes": 209432,
+    "main_unused_bytes": 484,
+    "main_packed_bytes": 134327,
+    "upper_bytes": 128212,
+    "upper_packed_bytes": 0,
+    "upper_unused_bytes": 2860,
+    "container_unused_bytes": 50832,
+    "erase_margin_bytes": 0,
+    "usb_upper_bytes": 128212
+  },
+  "candidate": "dist-pd-early/firmware.X1C",
+  "status": "prepared, not flashed"
+}
