@@ -84,7 +84,8 @@ pub fn draw<D: Target>(
             } else {
                 "< > pick  BACK exit"
             };
-            let Some(e) = s.event(c.event) else {
+            let at = s.position(c.event).unwrap_or_default();
+            let Some(e) = s.event(at) else {
                 text(
                     target,
                     &BOLD,
@@ -104,17 +105,20 @@ pub fn draw<D: Target>(
                 Kind::Resume => b"RESUME",
                 Kind::Interruption => b"PAUSE?",
             };
-            let value = |v: u16| {
-                Label::number(v.into(), 3).push(if matches!(e.kind, Kind::Voltage | Kind::Dip) {
-                    b"V"
-                } else {
-                    b"A"
-                })
-            };
+            // DONE? and RESUME have no earlier reading to compare with.
+            let reading = match e.kind {
+                Kind::Done | Kind::Resume => Label::new(),
+                _ => Label::number(e.before.into(), 3).push(b" > "),
+            }
+            .fixed(e.value.into(), 3)
+            .push(match e.kind {
+                Kind::Voltage | Kind::Dip => b"V",
+                _ => b"A",
+            });
             [
                 (
                     "EVENTS",
-                    Label::number(u32::from(c.event) + 1, 0)
+                    Label::number(u32::from(at) + 1, 0)
                         .push(b"/")
                         .fixed(s.count.into(), 0),
                 ),
@@ -123,7 +127,7 @@ pub fn draw<D: Target>(
                 if e.kind == Kind::Interruption {
                     ("Duration", Label::number(u32::from(e.before), 3).push(b"s"))
                 } else {
-                    ("Reading", value(e.value))
+                    ("Reading", reading)
                 },
                 (
                     "Graph",
