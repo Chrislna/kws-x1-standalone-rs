@@ -22,6 +22,14 @@ pub const PINS: [&str; COUNT] = ["PB2", "PB10", "PH0", "PC14"];
 
 /// Number of consecutive identical samples required to change a stable state.
 pub const DEFAULT_THRESHOLD: u8 = 3;
+/// The same for a press. INSTRUMENTS takes one after two samples, which still
+/// ignores a single glitch; a release keeps the full count, so a bouncing
+/// contact cannot turn one press into two.
+const PRESS_THRESHOLD: u8 = if cfg!(all(feature = "instruments", not(feature = "charging-logs"))) {
+    2
+} else {
+    DEFAULT_THRESHOLD
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Debounced {
@@ -35,10 +43,15 @@ impl Debounced {
     /// A state change needs `threshold` consecutive samples, so a single glitch
     /// cannot flip a reported button.
     pub fn update(&mut self, raw_pressed: u8, threshold: u8) -> u8 {
-        let threshold = threshold.max(1);
+        self.update_each(raw_pressed, threshold, threshold)
+    }
+
+    /// As [`Self::update`], with separate counts for a press and a release.
+    fn update_each(&mut self, raw_pressed: u8, press: u8, release: u8) -> u8 {
         for index in 0..COUNT {
             let bit = 1u8 << index;
             let sampled = raw_pressed & bit != 0;
+            let threshold = if sampled { press } else { release }.max(1);
             let stable = self.stable & bit != 0;
             if sampled == stable {
                 self.counters[index] = 0;
@@ -99,6 +112,12 @@ const LOG_CLEAR_SAMPLES: u32 = 2000 / POLL_MS;
 /// A held Left or Right repeats after this delay, at this period.
 const REPEAT_DELAY_SAMPLES: u32 = 500 / POLL_MS;
 const REPEAT_SAMPLES: u32 = 100 / POLL_MS;
+/// INSTRUMENTS steps on the press, once the arrow has been held alone this many
+/// samples past the debounce: 30 to 40 ms after the contact. That is enough for
+/// most chords to show their second button first; a slower one takes the step
+/// back ([`Navigation::undo_for_chord`]). Chosen, not measured.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+const ARROW_WAIT_SAMPLES: u32 = 3;
 /// PPS steps per press and per repeat: 20 mV is the PPS voltage resolution
 /// and 50 mA the PPS current resolution (USB PD Table 6.21).
 const PPS_MV_STEP: i16 = 20;
@@ -1212,12 +1231,24 @@ impl Input {
     }
 }
 
+/// A step taken on an arrow's press: the state it found and the one it left.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Undo {
+    found: Input,
+    last: [Tab; Group::ALL.len()],
+    left: Input,
+}
+
 /// Navigation and settings, owned by the input task rather than the renderer,
 /// so a render backlog never loses taps.
 ///
 /// Left and Right act when released, unless the press already repeated; OK
 /// acts when released unless it was held long. Held on the overview, graph or
 /// energy tab, OK sweeps a reset across it, which resets once full.
+///
+/// INSTRUMENTS answers an arrow on its press where that can be taken back
+/// ([`Self::steps_on_press`]); every chord still ends as if it had not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Navigation<const LOGS: bool = true> {
     debounce: Debounced,
@@ -1226,6 +1257,12 @@ pub struct Navigation<const LOGS: bool = true> {
     repeated: bool,
     /// Samples the current Left/Right press has been held.
     held: u32,
+    /// The arrow whose current press already stepped, so its release does not.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    stepped: u8,
+    /// How to take that step back.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    undo: Option<Undo>,
     /// Samples OK has been held, and whether that hold already acted.
     ok_held: u32,
     ok_long: bool,
@@ -1592,7 +1629,9 @@ impl<const LOGS: bool> Navigation<LOGS> {
     fn log_shortcut(&mut self, raw: u8) -> u8 {
         // Consume a partial release even after switching into the saved view.
         #[cfg(not(feature = "charging-logs"))]
-        let raw = if !LOGS && (self.input.page == Page::Tabs(Tab::Graph) || self.csv_shortcut != 0)
+        let raw = if !LOGS
+            && (self.input.page == Page::Tabs(Tab::Graph) && self.stepped() == 0
+                || self.csv_shortcut != 0)
         {
             let (remaining, open) = self.chord(raw, OK | LEFT, |nav| &mut nav.csv_shortcut);
             if open {
@@ -1668,6 +1707,57 @@ impl<const LOGS: bool> Navigation<LOGS> {
         (raw & !chord, fired)
     }
 
+    /// The held arrow brought up the shown page. A page's own chord needs both
+    /// buttons pressed on it, so this arrow does not count towards one.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn stepped(&self) -> u8 {
+        self.stepped
+    }
+    #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+    const fn stepped(&self) -> u8 {
+        0
+    }
+
+    /// Whether an arrow may step here before it is known not to start a chord.
+    /// Not where the step reaches further than the shown state: PD selections
+    /// go to the PD session, a rotation swaps the arrows under the finger, and
+    /// leaving a held capture loses it.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn steps_on_press(&self) -> bool {
+        !matches!(
+            self.input.page,
+            Page::Open(Open::Fixed | Open::Pps(_) | Open::Avs)
+                | Page::Settings(SettingsFocus::Rotation)
+        ) && !self.input.ripple_hold
+            && !self.input.scope.single
+    }
+
+    /// The other button of a chord arrived after its arrow had stepped: take
+    /// the step back, so the chord starts where the press did. Not once
+    /// anything else has changed since.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn undo_for_chord(&mut self, raw: u8) {
+        let Some(undo) = self.undo else { return };
+        let page = undo.found.page;
+        let chord = match raw {
+            _ if matches!(page, Page::Settings(SettingsFocus::Shortcuts(_))) => {
+                raw.count_ones() > 1
+            }
+            LOG_CHORD | SNAPSHOT_CHORD => true,
+            _ if raw == OK | LEFT => {
+                page == Page::Tabs(Tab::Graph)
+                    || page.is_charger() && !matches!(page, Page::Groups(_))
+            }
+            _ => false,
+        };
+        if chord && self.input == undo.left {
+            self.input = undo.found;
+            self.last = undo.last;
+            self.stepped = 0;
+            self.undo = None;
+        }
+    }
+
     /// Do not treat the original hold across a power cycle as a new scan.
     pub fn after_charger_boot(&mut self, requested: NextBoot) {
         self.release_after_scan = cfg!(feature = "pd-only")
@@ -1683,6 +1773,8 @@ impl<const LOGS: bool> Navigation<LOGS> {
         if self.input.scan.is_cancelling_afc() {
             return (self.input, None);
         }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        self.undo_for_chord(raw_pressed);
         let page_before = self.input.page;
         if LOGS && page_before == Page::Settings(SettingsFocus::Logs(LogFocus::Confirm)) {
             self.confirm_log_clear(raw_pressed);
@@ -1690,7 +1782,9 @@ impl<const LOGS: bool> Navigation<LOGS> {
         }
         let (raw_pressed, test) = if cfg!(feature = "pd-only")
             && (self.test_chord != 0
-                || page_before.is_charger() && !matches!(page_before, Page::Groups(_)))
+                || page_before.is_charger()
+                    && !matches!(page_before, Page::Groups(_))
+                    && self.stepped() == 0)
         {
             self.chord(raw_pressed, OK | LEFT, |nav| &mut nav.test_chord)
         } else {
@@ -1712,33 +1806,66 @@ impl<const LOGS: bool> Navigation<LOGS> {
             self.log_shortcut(raw_pressed)
         };
         let before = self.debounce.stable();
-        let after = self.debounce.update(raw_pressed, DEFAULT_THRESHOLD);
+        let after = self
+            .debounce
+            .update_each(raw_pressed, PRESS_THRESHOLD, DEFAULT_THRESHOLD);
         let rising = after & !before;
         let falling = before & !after;
         self.input.pressed = after;
         let mut command = None;
 
-        // A Left/Right press steps when released, unless it repeated.
+        // A Left/Right press steps when released, unless it already did.
+        let falling_arrow = falling & !self.stepped();
         if !self.repeated {
-            if falling & LEFT != 0 {
+            if falling_arrow & LEFT != 0 {
                 command = self.step(false, false);
-            } else if falling & RIGHT != 0 {
+            } else if falling_arrow & RIGHT != 0 {
                 command = self.step(true, false);
             }
         }
         let left_right = after & (LEFT | RIGHT);
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let mut found = None;
         if left_right == LEFT || left_right == RIGHT {
+            // Straight from one arrow to the other: a new press.
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if self.stepped & !left_right != 0 {
+                self.stepped = 0;
+                self.undo = None;
+                self.held = 0;
+            }
             self.held += 1;
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if self.held >= ARROW_WAIT_SAMPLES
+                && !self.repeated
+                && self.stepped == 0
+                && after == left_right
+                && raw_pressed == left_right
+                && self.steps_on_press()
+            {
+                found = Some((self.input, self.last));
+                command = self.step(left_right == RIGHT, false);
+                self.stepped = left_right;
+            }
             if self.held >= REPEAT_DELAY_SAMPLES
                 && (self.held - REPEAT_DELAY_SAMPLES).is_multiple_of(REPEAT_SAMPLES)
                 && self.input.page.repeats()
             {
                 self.repeated = true;
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                {
+                    self.undo = None;
+                }
                 command = self.step(left_right == RIGHT, true);
             }
         } else if left_right == 0 {
             self.repeated = false;
             self.held = 0;
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            {
+                self.stepped = 0;
+                self.undo = None;
+            }
         }
 
         self.input.reset_hold = 0;
@@ -1841,6 +1968,14 @@ impl<const LOGS: bool> Navigation<LOGS> {
         // Charge request never returns to: release D+/D− first.
         if command == Some(PdCommand::Restart) {
             self.input.trigger = None;
+        }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if let Some((found, last)) = found {
+            self.undo = Some(Undo {
+                found,
+                last,
+                left: self.input,
+            });
         }
         (self.input, command)
     }

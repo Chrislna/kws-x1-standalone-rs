@@ -1100,9 +1100,21 @@ async fn main(spawner: Spawner) {
     #[cfg(not(feature = "pd-only"))]
     spawner.spawn(tasks::lines::line_task(line_adc, qc_trigger).expect(ONE_SPAWN));
     spawner.spawn(ripple::run(ripple_adc, clocks.pclk[2]).expect(ONE_SPAWN));
+    // Its executor runs: the PD session started on it above.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    PD_EXECUTOR
+        .spawner()
+        .spawn(tasks::buttons::sample_task(button_inputs).expect(ONE_SPAWN));
     spawner.spawn(
-        tasks::buttons::button_task(button_inputs, store, settings, requested, resume)
-            .expect(ONE_SPAWN),
+        tasks::buttons::button_task(
+            #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+            button_inputs,
+            store,
+            settings,
+            requested,
+            resume,
+        )
+        .expect(ONE_SPAWN),
     );
 }
 

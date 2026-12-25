@@ -308,10 +308,12 @@ pub async fn meter_task(
                         .await;
                 }
             }
-            // The graph changes trace on release. Press alone has no visual
-            // effect and an extra redraw here delays the next button poll.
+            // Press alone has no visual effect and an extra redraw here delays
+            // the one that shows what the button does.
             // Compare all other fields so holds, repeats and chords still draw.
-            if matches!(update.page.view(), View::Graph(_)) {
+            if cfg!(all(feature = "instruments", not(feature = "charging-logs")))
+                || matches!(update.page.view(), View::Graph(_))
+            {
                 input.pressed = update.pressed;
             }
             dirty |= input != update;
@@ -812,7 +814,15 @@ pub async fn meter_task(
             frame_time.add(Instant::now(), frame_start.elapsed().as_millis() as u32);
         }
 
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
         Timer::after_millis(METER_TICK_MS).await;
+        // A button shows at once instead of on the next tick.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let _ = embassy_time::with_timeout(
+            embassy_time::Duration::from_millis(METER_TICK_MS),
+            super::INPUT_CHANGED.wait(),
+        )
+        .await;
     }
 }
 

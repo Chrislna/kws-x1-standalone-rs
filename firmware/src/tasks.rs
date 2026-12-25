@@ -139,5 +139,13 @@ pub(super) static EVENT_TARGET: embassy_sync::blocking_mutex::Mutex<
     firmware_core::lab::Target::NONE,
 ));
 
+/// When the button behind the last change on screen moved, for KEY-FRAME; 0 once taken.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 static KEY_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// `button_task` published a new input state: ends the meter task's tick early.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+static INPUT_CHANGED: embassy_sync::signal::Signal<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    (),
+> = embassy_sync::signal::Signal::new();

@@ -222,8 +222,10 @@ En DIPS la pulsación larga reinicia solo el detector de caídas.
 - Al final de INFO > SYSTEM, INSTRUMENTS indica MHz, segundos desde el
   arranque, FPS de la vista actual, RAM estática con el framebuffer,
   flash de aplicación sin comprimir y el commit (BUILD). KEY-FRAME mide
-  desde la detección de una tecla ya filtrada hasta el final de la primera
-  transferencia de pantalla posterior. No mide el tiempo físico del botón.
+  desde que cambia el botón (al pulsar o, si actúa al soltar, al soltarlo)
+  hasta que termina de enviarse a la pantalla lo que provoca. Incluye el
+  filtro de rebotes, así que no es comparable con el de versiones anteriores,
+  que empezaba a contar después. Tiene unos 10 ms de margen.
   BUTTON GAP y RESET siguen en sus secciones habituales.
 
 ## PD-only
@@ -286,6 +288,20 @@ Para probarlo, deja AUTO en directo al menos 10 minutos. Pulsa OK una vez
 y cambia de curva con toques cortos separados. Desde POWER, la flecha
 izquierda debe mostrar CURRENT y la derecha debe volver a POWER. Hacia la
 derecha, la secuencia es POWER, VOLTAGE, ZOOM, CURRENT y POWER.
+
+## Respuesta rápida de los botones en INSTRUMENTS
+
+- Las flechas actúan al pulsar, unos 40 ms después del contacto, y no al
+  soltar. Mantenerlas pulsadas sigue repitiendo donde ya lo hacía.
+- Siguen actuando al soltar OK, los selectores de PD, PPS y AVS, el giro de
+  pantalla y las flechas con una captura de RIPPLE congelada o en SINGLE.
+- Las combinaciones no cambian. Si la flecha llega antes que el otro botón,
+  puedes ver la página moverse un momento: vuelve sola a donde estaba.
+- Los botones se leen cada 10 ms aunque la pantalla esté dibujando, y la
+  pantalla se actualiza en cuanto cambia algo.
+
+En INFO > SYSTEM, BUTTON GAP debería quedarse cerca de 10 ms y KEY-FRAME indica
+el retraso de la última tecla. Falta medirlo en un medidor real.
 
 ## Potencia por perfil de carga
 

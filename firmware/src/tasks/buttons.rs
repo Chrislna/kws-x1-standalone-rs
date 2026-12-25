@@ -19,11 +19,50 @@ use crate::{
     single_wire_drive,
 };
 
+/// The raw pressed mask, bit `n` for `PINS[n]`.
+fn pressed(inputs: &[InputPin; 4]) -> u8 {
+    inputs.iter().enumerate().fold(0u8, |mask, (index, pin)| {
+        mask | (u8::from(pin.is_low()) << index)
+    })
+}
+
+/// Raw samples with their time in ms, for `button_task`: 160 ms of them. A
+/// longer stall loses samples, not the buttons' final state.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+static SAMPLES: embassy_sync::channel::Channel<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    (u32, u8),
+    16,
+> = embassy_sync::channel::Channel::new();
+
+/// Samples the buttons above thread mode, on the PD session's executor. A frame
+/// draw takes up to 42 ms without a break; the samples taken meanwhile wait in
+/// `SAMPLES`, so the debounce is over by the time `button_task` runs again.
+/// Each sample is four register reads, so it cannot hold up a PD reply.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[embassy_executor::task]
+pub async fn sample_task(inputs: [InputPin; 4]) {
+    let mut previous = Instant::now();
+    let mut gap = WindowPeak::new(&BUTTON_GAP_MS);
+    loop {
+        let now = Instant::now();
+        gap.add(now, now.duration_since(previous).as_millis() as u32);
+        previous = now;
+        let _ = SAMPLES.try_send((now.as_millis() as u32, pressed(&inputs)));
+        Timer::after_millis(u64::from(button_logic::POLL_MS)).await;
+    }
+}
+
+/// Longest time from a button's edge to what it does, for KEY-FRAME: past it the
+/// change comes from a hold.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+const KEY_EDGE_MS: u32 = 100;
+
 /// Navigation is retained even when a press and release both finish during
 /// a frame. Only a potential settings rollover waits for display/I2C idle.
 #[embassy_executor::task]
 pub async fn button_task(
-    inputs: [InputPin; 4],
+    #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))] inputs: [InputPin; 4],
     mut store: settings_store::Store,
     saved: firmware_core::settings::Settings,
     // What the previous boot asked this one to be, and the screen it opens on.
@@ -58,18 +97,30 @@ pub async fn button_task(
     // A PD restart must not race a legacy transaction or line shutdown.
     let mut restart_pending = false;
     let mut log_enabled = saved.log_enabled;
+    #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
     let mut previous = Instant::now();
+    #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
     let mut gap = WindowPeak::new(&BUTTON_GAP_MS);
+    // The last raw mask and when it changed.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut edge = (0, 0);
     loop {
-        let now = Instant::now();
-        gap.add(now, now.duration_since(previous).as_millis() as u32);
-        previous = now;
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        let mut raw = {
+            let now = Instant::now();
+            gap.add(now, now.duration_since(previous).as_millis() as u32);
+            previous = now;
+            pressed(&inputs)
+        };
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let (sampled_at, mut raw) = SAMPLES.receive().await;
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if raw != edge.0 {
+            edge = (raw, sampled_at);
+        }
         if let Some(tilted) = orientation_updates.try_changed() {
             sensed_rotation = tilted;
         }
-        let mut raw = inputs.iter().enumerate().fold(0u8, |mask, (index, pin)| {
-            mask | (u8::from(pin.is_low()) << index)
-        });
         // The arrows follow the screen: turned over, the viewer's left button
         // is the Right one.
         if screen_orientation(rotation, sensed_rotation) == Orientation::Inverted {
@@ -222,18 +273,24 @@ pub async fn button_task(
             });
         }
         input_sender.send_if_modified(|current| {
-            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-            if current
-                .as_ref()
-                .is_some_and(|old| input.pressed & !old.pressed != 0)
-            {
-                super::KEY_AT.store(
-                    embassy_time::Instant::now().as_millis() as u32,
-                    Ordering::Relaxed,
-                );
-            }
             if current.as_ref() == Some(&input) {
                 return false;
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            {
+                // The pressed mask itself is not on screen.
+                let shown = current.as_ref().is_none_or(|old| {
+                    button_logic::Input {
+                        pressed: input.pressed,
+                        ..*old
+                    } != input
+                });
+                if shown && sampled_at.wrapping_sub(edge.1) < KEY_EDGE_MS {
+                    super::KEY_AT.store(edge.1.max(1), Ordering::Relaxed);
+                }
+                // Wakes the meter task, which shares this executor: it looks
+                // only once this task waits again, with the new state in place.
+                super::INPUT_CHANGED.signal(());
             }
             *current = Some(input);
             true
@@ -268,6 +325,8 @@ pub async fn button_task(
         {
             CABLE_ASKED.store(true, Ordering::Relaxed);
         }
+        // `SAMPLES` paces INSTRUMENTS.
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
         Timer::after_millis(u64::from(button_logic::POLL_MS)).await;
     }
 }

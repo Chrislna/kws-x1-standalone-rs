@@ -29,6 +29,11 @@ updates work in both versions.
 | OK + Left | – | Hold 0.5 s on the live Graph tab in Lite to view the saved CSV curve |
 | OK + Right | – | Hold 0.5 s to browse HIST on live Graph in Lite or save a [page snapshot](#page-snapshots) in the full build |
 
+In the `instruments` build Left and Right act about 40 ms into the press instead
+of on release. PD Profiles, PPS and AVS selections, the rotation setting and a
+held or single Ripple capture still wait for the release. Combinations are
+unchanged: an arrow that acted before the second button came is taken back.
+
 The pages sit in three groups: **Monitor** (Overview, Lines, Energy, Graph, Stats, Ripple, FFT), **Trigger**
 (PD Profiles, PPS, AVS, QC 2.0, QC 3.0, SCP, FCP, AFC) and **Info** (PD Session, Charger, Cable,
 System). The header shows the group's tabs as a strip, each in a colour no
