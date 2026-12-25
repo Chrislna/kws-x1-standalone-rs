@@ -13,6 +13,8 @@ permissions:
 jobs:
   build:
     strategy:
+      # Report every variant: one that no longer fits must not hide the others.
+      fail-fast: false
       matrix:
         task: [lint, test, firmware]
         include:
