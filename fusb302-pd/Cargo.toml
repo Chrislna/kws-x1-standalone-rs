@@ -21,3 +21,6 @@ fusb302-wire.workspace = true
 pd-message.workspace = true
 pd-phy.workspace = true
 pd-inspect.workspace = true
+
+[dev-dependencies]
+embassy-time-driver.workspace = true

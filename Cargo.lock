@@ -700,6 +700,7 @@ dependencies = [
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
+ "embassy-time-driver",
  "embedded-hal-async",
  "fusb302-driver",
  "fusb302-pd",

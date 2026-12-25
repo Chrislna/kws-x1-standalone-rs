@@ -15,6 +15,19 @@ use fusb302_pd::{
     startup::Diagnostic,
 };
 
+/// The port reads the time with every status sample. Nothing here waits for it.
+struct Stopped;
+
+impl embassy_time_driver::Driver for Stopped {
+    fn now(&self) -> u64 {
+        0
+    }
+
+    fn schedule_wake(&self, _: u64, _: &Waker) {}
+}
+
+embassy_time_driver::time_driver_impl!(static CLOCK: Stopped = Stopped);
+
 // DS Table 16.
 const SWITCHES0: usize = 0x02;
 const SWITCHES1: usize = 0x03;
