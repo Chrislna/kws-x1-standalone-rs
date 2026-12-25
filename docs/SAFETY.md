@@ -225,6 +225,9 @@ ends on a 5 V request. Its Quick Charge 3.0 step pulse is a 1 ms busy wait,
 which only an interrupt can lengthen: its levels also code a fixed request,
 which a charger takes after 20 ms at the earliest.
 
+A message in progress hides a CC's level, so the level is read in a gap between
+messages: up to 20 reads, 1 ms apart.
+
 The sink selects the CC that alone carries Rp. When both do (the meter's plug
 sits in the charger's receptacle, which drives Rp on both pins), it listens
 300 ms on each CC, Rd kept and nothing transmitted, and uses the one CC with

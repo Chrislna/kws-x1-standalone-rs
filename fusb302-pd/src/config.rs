@@ -1,10 +1,10 @@
 //! Readback-checked FUSB302 configuration writes; no board baseline defaults.
 use crate::snapshot as pd;
-use embedded_hal_async::i2c::I2c;
+use embedded_hal_async::{delay::DelayNs, i2c::I2c};
 use fusb302_driver::{
     Address, Fusb302, Power,
     control::{Control1, Control3},
-    register::Readable,
+    register::{Readable, status0},
     tx::{GoodCrcRevision, Transmitter},
 };
 
@@ -23,6 +23,28 @@ pub(crate) async fn read<B: I2c>(bus: &mut B, reg: Readable) -> Result<u8, Error
             register: reg as u8,
             source,
         })
+}
+
+/// How often to look for a gap between the source's messages, 1 ms apart. A message
+/// and its retries take less than 10 ms, and gaps in between are about 1 ms long.
+const GAP_TRIES: usize = 20;
+
+/// STATUS0 for the CC level of the pin being measured, once it has settled. A
+/// message in progress hides the level, so read it in a gap if there is one; the
+/// last sample keeps ACTIVITY set if there was none.
+pub(crate) async fn read_cc_level<B: I2c, D: DelayNs>(
+    bus: &mut B,
+    delay: &mut D,
+) -> Result<u8, Error<B::Error>> {
+    let mut sample = read(bus, Readable::Status0).await?;
+    for _ in 1..GAP_TRIES {
+        if sample & status0::ACTIVITY == 0 {
+            break;
+        }
+        delay.delay_ms(1).await;
+        sample = read(bus, Readable::Status0).await?;
+    }
+    Ok(sample)
 }
 
 pub(crate) async fn take_interrupt<B: I2c>(

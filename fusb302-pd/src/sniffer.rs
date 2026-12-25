@@ -176,7 +176,9 @@ impl Sniffer {
                 {
                     evidence.write(bus, Setting::Switches0(switches)).await?;
                     delay.delay_ms(10).await; // nominal settling; comparator levels only
-                    cc[i] = read(bus, Readable::Status0).await?;
+                    cc[i] = pd_cc::read_cc_level(bus, delay)
+                        .await
+                        .map_err(Error::Config)?;
                 }
                 evidence.cc_status = Some(cc);
                 pd_sniff::orientation(cc).ok_or(Error::Orientation(cc))?

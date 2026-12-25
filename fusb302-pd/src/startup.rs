@@ -1,5 +1,5 @@
 //! Caller-baseline-gated FUSB startup measurements and passive release.
-use crate::config::{Error, Setting, read, take_interrupt, write_checked};
+use crate::config::{Error, Setting, read, read_cc_level, take_interrupt, write_checked};
 use crate::register::{self, interrupt, status0, status1, switches0};
 use crate::snapshot::{self as pd, Snapshot};
 use embedded_hal_async::{delay::DelayNs, i2c::I2c};
@@ -207,14 +207,14 @@ impl Diagnostic {
         )
         .await?;
         delay.delay_ms(10).await; // nominal settling interval; no calibrated voltage result
-        let cc1 = read(bus, Readable::Status0).await?;
+        let cc1 = read_cc_level(bus, delay).await?;
         write_checked(
             bus,
             Setting::Switches0(switches0::PDWN1 | switches0::PDWN2 | switches0::MEAS_CC2),
         )
         .await?;
         delay.delay_ms(10).await;
-        let cc2 = read(bus, Readable::Status0).await?;
+        let cc2 = read_cc_level(bus, delay).await?;
         let listen = if cc1 & status0::BC_LVL != 0 && cc2 & status0::BC_LVL != 0 {
             Some(match vconn_line([cc1, cc2]) {
                 Some(vconn) => Listen {
