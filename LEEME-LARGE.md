@@ -303,6 +303,24 @@ derecha, la secuencia es POWER, VOLTAGE, ZOOM, CURRENT y POWER.
 En INFO > SYSTEM, BUTTON GAP debería quedarse cerca de 10 ms y KEY-FRAME indica
 el retraso de la última tecla. Falta medirlo en un medidor real.
 
+## Si una sesión PD termina con un fallo
+
+Antes, si el chip PD quedaba en un estado dudoso, el medidor cerraba el bus:
+punto rojo, sin valores y `BUS LATCHED  NO I2C ERR` hasta quitarle la
+alimentación. Ahora, en modo ON/SINK, reinicia el chip y comprueba todos sus
+registros. Si son correctos, sigue midiendo. El bus solo se cierra si falla una
+transferencia o esa comprobación.
+
+- PD queda parado hasta volver a conectar el cargador. INFO > PD SESSION
+  conserva el código del fallo en `ERR:`.
+- El cargador deja de recibir respuestas del medidor, así que puede cortar la
+  salida un momento y volver a 5 V por su cuenta.
+- En OFF/PASS el chip no se reinicia, porque volvería a conectar las
+  resistencias Rd del medidor junto a las del dispositivo. Ahí un estado dudoso
+  sigue cerrando el bus.
+
+Comprobado con un chip simulado, no con un medidor real.
+
 ## Potencia por perfil de carga
 
 En INFO, abre CHARGER y busca CAPABILITIES. Pulsa OK para desplazarte con

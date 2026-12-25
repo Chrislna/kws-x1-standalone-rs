@@ -4,7 +4,7 @@ use crate::register::{self, interrupt, status0, status1, switches0};
 use crate::snapshot::{self as pd, Snapshot};
 use embedded_hal_async::{delay::DelayNs, i2c::I2c};
 use fusb302_driver::{
-    Address, Fusb302, Power,
+    Address, Fusb302, Power, Reset,
     control::Control1,
     register::{Interrupt, Readable},
 };
@@ -63,18 +63,22 @@ impl Passive {
     }
     async fn write_and_verify<B: I2c>(&self, bus: &mut B) -> Result<Snapshot, Error<B::Error>> {
         write_checked(bus, Setting::Switches0(self.release_switches)).await?;
-        let after = pd::snapshot(bus).await.map_err(|f| Error::Bus {
-            register: f.register,
-            source: f.source,
-        })?;
         let mut released = self.expected;
         released[1] = self.release_switches;
-        check(&after, &released, |register, value| Error::Verify {
-            register,
-            value,
-        })?;
-        Ok(after)
+        verified(bus, &released).await
     }
+}
+/// Every register read back at its `expected` value.
+async fn verified<B: I2c>(bus: &mut B, expected: &[u8; 11]) -> Result<Snapshot, Error<B::Error>> {
+    let after = pd::snapshot(bus).await.map_err(|f| Error::Bus {
+        register: f.register,
+        source: f.source,
+    })?;
+    check(&after, expected, |register, value| Error::Verify {
+        register,
+        value,
+    })?;
+    Ok(after)
 }
 fn check<E>(
     snapshot: &Snapshot,
@@ -87,6 +91,33 @@ fn check<E>(
         }
     }
     Ok(())
+}
+
+/// Back to the power-on `baseline` from any state: one local reset command (DS
+/// Table 28), then every register read back, with MEASURE. Nothing is sent on
+/// the CC lines and Rd stays on both, the reset value. No retry: after an error
+/// the controller's state is unknown.
+pub async fn reset<B: I2c>(
+    bus: &mut B,
+    baseline: [u8; 11],
+    measure: u8,
+) -> Result<Snapshot, Error<B::Error>> {
+    Fusb302::new(&mut *bus, Address::B)
+        .reset(Reset::Device)
+        .await
+        .map_err(|source| Error::Bus {
+            register: register::RESET,
+            source,
+        })?;
+    let after = verified(bus, &baseline).await?;
+    let value = read(bus, Readable::Measure).await?;
+    if value != measure {
+        return Err(Error::Verify {
+            register: register::MEASURE,
+            value,
+        });
+    }
+    Ok(after)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,18 +269,7 @@ impl Diagnostic {
         // preceding error/cancellation: abort, no retries or blind cleanup writes.
         write_checked(bus, Setting::Switches0(switches0::PDWN1 | switches0::PDWN2)).await?;
         write_checked(bus, Setting::Power(Power::Wake)).await?;
-        let after = pd::snapshot(bus).await.map_err(|f| Error::Bus {
-            register: f.register,
-            source: f.source,
-        })?;
-        for (i, expected) in self.expected.into_iter().enumerate() {
-            if after.values[i] != expected {
-                return Err(Error::Verify {
-                    register: pd::REGISTERS[i],
-                    value: after.values[i],
-                });
-            }
-        }
+        let after = verified(bus, &self.expected).await?;
         Ok(Report {
             status: [cc1, cc2],
             listen,

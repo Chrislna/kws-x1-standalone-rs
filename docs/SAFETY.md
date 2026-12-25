@@ -7,7 +7,8 @@ The shared bus mutex covers whole transactions; PD AMS gating holds one lease
 from status sampling through TXON without an executor turn. The HAL's bounded
 transfer and bus-failure latch remain in place. Unexpected configuration, bus
 errors, uncertain traffic and cancellation fail closed, without blind cleanup
-writes, retries or a fresh receiver over an unknown FIFO boundary.
+writes, retries or a fresh receiver over an unknown FIFO boundary. The one
+exception is the verified controller reset after an ended sink session (below).
 
 The PD session runs on its own interrupt-mode executor, above the thread-mode
 tasks, so a frame draw cannot delay a reply past the source's
@@ -263,8 +264,16 @@ then restarts the MCU. Because the meter is VBUS-powered, it may lose power firs
 BIST handling retains its separately armed and bounded path.
 A session that never heard the source (no packet received, nothing sent, no
 PHY error), as on a port without PD, restores and verifies the same baseline
-and keeps the shared bus open. Any other failed session leaves the PHY as it is
-and latches the bus.
+and keeps the shared bus open. Any other sink session that ends with the
+controller uncertain, the startup CC check included, resets the controller once
+(SW_RES, DS Table 28) and reads every register back. The reset is local: it sends
+nothing on CC, keeps Rd on both lines and leaves reception, GoodCRC, VCONN and
+transmission off. If all registers match the power-on baseline the bus stays open
+and measuring goes on; PD stays ended until the next boot and the original error
+stays recorded. The bus is latched if a transfer or this check fails. Under a
+contract the charger no longer gets a GoodCRC, so it may send a Hard Reset and
+cycle VBUS. Passthrough is never reset, because that would put Rd back beside the
+device's own: an uncertain controller there still latches the bus.
 
 Sink-initiated AMS normally requires a quiet line, empty RX FIFO and, under PD3,
 SinkTxOK. **The board explicitly retains a nonstandard stale-SinkTxNG override**

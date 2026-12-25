@@ -1384,8 +1384,8 @@ health. Press OK to scroll through its sections.
 
 - **`I2C FAULT  OK`**: the bus is open. `I2C FAULT  BUS!`: closed after a
   failed transfer. `BUS LATCHED  NO I2C ERR`: closed for safety with no
-  transfer error (a PD session left the controller unverified, or the bus
-  never started).
+  transfer error (the PD chip's settings could not be verified, even after
+  resetting it when the meter was the sink, or the bus never started).
 - **`STEP`**: which step of a transfer timed out: 0 none, 1 bus free,
   2 start, 3 transmit buffer, 4 byte sent, 5 stop, 6 repeated start,
   7 buffer before the read address, 8 receive mode, 9 first byte, 10 second

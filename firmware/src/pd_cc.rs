@@ -33,3 +33,9 @@ pub const fn passive() -> fusb302_pd::startup::Passive {
 pub const fn diagnostic() -> fusb302_pd::startup::Diagnostic {
     fusb302_pd::startup::Diagnostic::once(EXPECTED, crate::pd_sniff::MEASURE)
 }
+/// Back to the power-on baseline after an uncertain sink session.
+pub async fn reset(
+    bus: &mut hc32f460_hal::i2c::I2c3,
+) -> Result<crate::pd::Snapshot, Error<hc32f460_hal::i2c::Error>> {
+    fusb302_pd::startup::reset(bus, EXPECTED, crate::pd_sniff::MEASURE).await
+}

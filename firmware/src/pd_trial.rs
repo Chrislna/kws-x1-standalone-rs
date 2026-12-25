@@ -236,6 +236,7 @@ impl pd_spr::Timer for Clock {
     }
 }
 
+/// The caller settles the controller afterwards (`settle`).
 pub async fn run(observation: &mut pd::Observation, report: pd_cc::Report) {
     let selection = pd_spr::Selection::new();
     // Presses made before this session (e.g. an OK with no charger) must not
@@ -389,10 +390,43 @@ pub async fn run(observation: &mut pd::Observation, report: pd_cc::Report) {
     if let Some(failure) = error {
         failure_report(observation, failure);
     }
-    // An uncertain/changed PHY and cancelled HAL cannot safely share this bus.
-    // Nothing attempts to turn TX off, reset, restore or request again on error.
-    if observation.phase != pd::Phase::Contracted && observation.restore_unverified {
-        BUS_LATCH.fail();
+}
+
+/// However a sink session ended: a controller left uncertain is reset to its
+/// power-on baseline and verified (`docs/SAFETY.md`). Only then may the others
+/// keep using the bus; otherwise it is latched. A failed bus is left alone.
+pub async fn settle(observation: &mut pd::Observation) {
+    let mut guard = crate::bus::I2C3.lock().await;
+    if observation.restore_unverified
+        && !bus_failed()
+        && let Some(bus) = guard.as_mut()
+    {
+        reset_controller(observation, bus);
+    }
+}
+
+/// The session stays ended and its error stays recorded. Fifteen transfers of a
+/// few bytes, about 2 ms at 400 kHz, run to completion here as the session's do
+/// (`spin`); the first that fails ends it. Not inlined: the task that calls it
+/// is in the upper region, which has no room for this.
+#[inline(never)]
+fn reset_controller(observation: &mut pd::Observation, bus: &mut hc32f460_hal::i2c::I2c3) {
+    match spin(pd_cc::reset(bus)) {
+        Ok(after) => {
+            observation.post_snapshot = Some(after);
+            observation.restore_unverified = false;
+            if let Some(spr) = &mut observation.spr {
+                spr.tx_off_verified = true;
+            }
+        }
+        Err(failure) => {
+            BUS_LATCH.fail();
+            if let Some(spr) = &mut observation.spr {
+                spr.failed_address = fusb302_pd::snapshot::ADDRESS;
+            }
+            observation.failed_value = None;
+            crate::pd_task::cc_failure(observation, bus, failure);
+        }
     }
 }
 
@@ -448,14 +482,12 @@ pub async fn restart_unheard(observation: &mut pd::Observation, report: pd_cc::R
     observation.restore_unverified = phy.unverified();
     observation.failed_register = phy.register().unwrap_or(0);
     let error = error.or_else(|| phy.take_error());
-    let settling = matches!(error, Some(pd_spr_phy::Error::InputVoltage { .. }));
+    let settling =
+        matches!(error, Some(pd_spr_phy::Error::InputVoltage { .. })) && !phy.unverified();
     if let Some(failure) = error {
         failure_report(observation, failure);
     }
-    if observation.restore_unverified {
-        BUS_LATCH.fail();
-    }
-    settling && !observation.restore_unverified
+    settling
 }
 
 fn failure_report(

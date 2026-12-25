@@ -45,8 +45,9 @@ pub static STARTED: Signal<CriticalSectionRawMutex, Startup> = Signal::new();
 /// A silent `boot` (`NextBoot::silent`) stops the sink after the CC check, on
 /// its verified baseline: Rd on, automatic GoodCRC off, nothing sent, until
 /// the input task asks to restart the charger (`docs/SAFETY.md`). PHY
-/// interrupts remain globally masked. Errors halt without reset, retry or
-/// cleanup.
+/// interrupts remain globally masked. Errors halt without retry. A sink that
+/// leaves the controller uncertain resets it (`pd_trial::settle`); passthrough
+/// never does, because the reset would put Rd back on both CCs.
 #[embassy_executor::task]
 pub async fn run(mut input: hc32f460_hal::exti::ExtiInput, pc13: InputPin, early: pd::Early) {
     let mut observation = pd::Observation::new();
@@ -108,6 +109,8 @@ pub async fn run(mut input: hc32f460_hal::exti::ExtiInput, pc13: InputPin, early
                 pd_trial::run(&mut observation, report).await;
             }
         }
+        // However the sink ended: startup check, session or silent restart.
+        pd_trial::settle(&mut observation).await;
     } else if let Some(released) = released {
         sniff(&mut observation, released).await;
     }
@@ -231,6 +234,9 @@ async fn passthrough(observation: &mut pd::Observation, early: pd::Early) -> Opt
                 Err(failure) => {
                     observation.restore_unverified |= failure.unverified;
                     cc_failure(observation, bus, failure.error);
+                    if observation.phase == pd::Phase::Verify {
+                        BUS_LATCH.fail();
+                    }
                 }
             }
         }
@@ -458,8 +464,9 @@ fn sniff_stop(
     });
 }
 
-/// Record a configuration failure; only a bus error latches the bus here.
-fn cc_failure(
+/// Record a configuration failure; only a bus error latches the bus here. After
+/// `Phase::Verify` the caller resets the controller or latches the bus.
+pub fn cc_failure(
     observation: &mut pd::Observation,
     bus: &mut hc32f460_hal::i2c::I2c3,
     error: pd_cc::Error<hc32f460_hal::i2c::Error>,
@@ -479,7 +486,6 @@ fn cc_failure(
             observation.failed_register = register;
             observation.failed_value = Some(value);
             observation.phase = pd::Phase::Verify;
-            BUS_LATCH.fail();
         }
     }
 }
