@@ -84,6 +84,13 @@ fn ok_moves_focus_and_arrows_change_only_the_focused_setting() {
     assert_eq!(held.ripple_scale, Scale::Mv500);
     assert!(!tap(&mut nav, RIGHT).ripple_hold);
     assert!(tap(&mut nav, RIGHT).ripple_hold);
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    {
+        for focus in [RippleFocus::Edge, RippleFocus::Level, RippleFocus::Single] {
+            assert_eq!(tap(&mut nav, OK).page, Page::Open(Open::Ripple(focus)));
+        }
+        assert!(tap(&mut nav, RIGHT).scope.single);
+    }
     assert_eq!(tap(&mut nav, OK).page, TIME);
     // A held trace would carry the old timebase: a new one runs live.
     let retimed = tap(&mut nav, RIGHT);
@@ -158,11 +165,12 @@ fn graph_seconds_are_left_of_one_minute_and_wrap_to_three_hours() {
     use firmware_core::power_history::GraphWindow::*;
     let mut nav = Navigation::new(Page::Tabs(Tab::Graph), Settings::default());
     tap(&mut nav, OK);
-    assert_eq!(tap(&mut nav, OK).graph_window, Min2);
-    for window in [Min1, Sec30, Sec10, Hour3, Hour2] {
+    assert_eq!(tap(&mut nav, OK).graph_window, Auto);
+    for window in [Hour3, Hour2] {
         assert_eq!(tap(&mut nav, LEFT).graph_window, window);
     }
     assert_eq!(tap(&mut nav, RIGHT).graph_window, Hour3);
+    assert_eq!(tap(&mut nav, RIGHT).graph_window, Auto);
     assert_eq!(tap(&mut nav, RIGHT).graph_window, Sec10);
     assert_eq!(tap(&mut nav, OK).page, Page::Tabs(Tab::Graph));
     assert_eq!(tap(&mut nav, RIGHT).graph_window, Sec10);

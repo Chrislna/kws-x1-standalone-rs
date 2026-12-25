@@ -190,13 +190,13 @@ pub async fn meter_task(
     let mut ripple_reference = None;
     #[cfg(not(feature = "charging-logs"))]
     let mut digits = ui::Digits::default();
-    let mut qc_updates = QC_STATUS.anon_receiver();
+    let mut qc_updates = (!cfg!(feature = "pd-only")).then(|| QC_STATUS.anon_receiver());
     let mut qc_status = qc_drive::Status::Off;
-    let mut scp_updates = SCP_RESULT.anon_receiver();
+    let mut scp_updates = (!cfg!(feature = "pd-only")).then(|| SCP_RESULT.anon_receiver());
     let mut scp_status = None;
-    let mut fcp_updates = FCP_RESULT.anon_receiver();
+    let mut fcp_updates = (!cfg!(feature = "pd-only")).then(|| FCP_RESULT.anon_receiver());
     let mut fcp_status = None;
-    let mut afc_updates = AFC_RESULT.anon_receiver();
+    let mut afc_updates = (!cfg!(feature = "pd-only")).then(|| AFC_RESULT.anon_receiver());
     let mut afc_status = None;
     // Peaks follow the meter page's reads; a reset hold on the overview
     // clears them.
@@ -205,6 +205,18 @@ pub async fn meter_task(
     // The overview's power graph samples every read, whatever the page; a
     // reset hold on the graph clears it.
     let mut power_history = History::default();
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut session = firmware_core::lab::Session::default();
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut session_reset = 0;
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut last_key = Instant::now();
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut pending_key = None;
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut key_ms = None;
+    #[cfg(not(feature = "charging-logs"))]
+    let mut csv = crate::csv_lite::Writer::default();
     #[cfg(not(feature = "charging-logs"))]
     let mut graph_readout = power_history::GraphReadout::default();
     #[cfg(not(feature = "charging-logs"))]
@@ -215,7 +227,7 @@ pub async fn meter_task(
     let mut dips_reset = input.dips_reset;
     let mut graph_reset = input.graph_reset;
     let mut average = Average::default();
-    let mut brightness = input.settings.brightness;
+    let mut brightness = backlight_compare(input.settings);
     // Reads are paced by an absolute deadline, never by subtracting from an
     // `Instant` (embassy-time panics on underflow, e.g. `Instant::now() - 200ms`
     // right after boot). The first read is due one period late on purpose: the
@@ -265,6 +277,18 @@ pub async fn meter_task(
 
         // The input task owns debounce/navigation, independently of this frame.
         if let Some(update) = input_updates.try_changed() {
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            {
+                let key = super::KEY_AT.swap(0, Ordering::Relaxed);
+                if key != 0 {
+                    pending_key = Some(key);
+                    last_key = Instant::now();
+                }
+            }
+            #[cfg(not(feature = "charging-logs"))]
+            if input.csv_toggle != update.csv_toggle {
+                csv.toggle(now.as_millis());
+            }
             #[cfg(feature = "charging-logs")]
             {
                 let enabled = update.settings.log_enabled;
@@ -284,6 +308,17 @@ pub async fn meter_task(
                         .await;
                 }
             }
+            // The graph changes trace on release. Press alone has no visual
+            // effect and an extra redraw here delays the next button poll.
+            // Compare all other fields so holds, repeats and chords still draw.
+            if matches!(update.page.view(), View::Graph(_)) {
+                input.pressed = update.pressed;
+            }
+            dirty |= input != update;
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if update.pressed != 0 || update.page != input.page {
+                last_key = Instant::now();
+            }
             input = update;
             // A fresh QC result supersedes the previous boot's full scan.
             // Keep this invalidation after cancellation too: falling back
@@ -293,7 +328,6 @@ pub async fn meter_task(
                 carried_fcp = None;
                 carried_afc = None;
             }
-            dirty = true;
         }
         #[cfg(feature = "charging-logs")]
         if logger::FLUSH_FOR_RESTART.try_take().is_some() {
@@ -339,27 +373,60 @@ pub async fn meter_task(
             }
         }
         #[cfg(not(feature = "charging-logs"))]
+        let reviewing = matches!(view, View::Graph(Some(button_logic::GraphFocus::Csv(_))));
+        #[cfg(not(feature = "charging-logs"))]
         let inspecting = matches!(
             view,
             View::Graph(Some(
-                button_logic::GraphFocus::CursorA | button_logic::GraphFocus::CursorB
+                button_logic::GraphFocus::CursorA
+                    | button_logic::GraphFocus::CursorB
+                    | button_logic::GraphFocus::History
             ))
         );
         #[cfg(not(feature = "charging-logs"))]
         frozen.update(
             &power_history,
-            input.graph_window,
+            input.graph_source(),
             input.graph_trace,
             inspecting.then_some(input.cursors),
             now.as_millis(),
         );
-        if input.settings.brightness != brightness {
-            brightness = input.settings.brightness;
+        #[cfg(not(feature = "charging-logs"))]
+        if inspecting {
+            super::HISTORY_LIMIT.store(frozen.oldest(), Ordering::Relaxed);
+            super::AUTO_FAST.store(frozen.auto.fast_points() as u16, Ordering::Relaxed);
+            super::AUTO_SECONDS.store(frozen.auto.seconds(), Ordering::Relaxed);
+        }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if input.pressed != 0 {
+            last_key = Instant::now();
+        }
+        let effective = input.settings;
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let effective = {
+            let mut level = effective;
+            level.brightness = input
+                .lab
+                .config
+                .brightness(level.brightness, last_key.elapsed().as_secs());
+            level
+        };
+        let pwm = backlight_compare(effective);
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let pwm = if input.lab.night {
+            let dim = input.lab.config.dim;
+            firmware_core::lab::night_pwm(
+                crate::BACKLIGHT_PERIOD,
+                dim != 0 && last_key.elapsed().as_secs() >= u64::from(dim),
+            )
+        } else {
+            pwm
+        };
+        if pwm != brightness {
+            brightness = pwm;
             // The compare is inside the period by construction; on an error
             // the previous level simply stays.
-            backlight
-                .set_compare(backlight_compare(input.settings))
-                .ok();
+            backlight.set_compare(pwm).ok();
         }
 
         // `tilt_task` owns the sensed orientation (it flipped and reconfigured
@@ -414,6 +481,9 @@ pub async fn meter_task(
             let read_ms = Instant::now().as_millis();
             #[cfg(not(feature = "charging-logs"))]
             {
+                if let Some(r) = sample {
+                    dirty |= csv.sample(read_ms, r.mv, r.ma.unsigned_abs()).await;
+                }
                 dips.sample(read_ms, sample.map(|r| r.mv));
                 dirty |= page == Page::Open(button_logic::Open::Dips);
             }
@@ -423,32 +493,66 @@ pub async fn meter_task(
                 journal.sample(read_ms, sample.map(|r| (r.mv, r.ma))).await;
                 dirty |= old != journal.message();
             }
+            let history_sample = sample.map(|reading| power_history::Sample {
+                mv: u16::try_from(reading.mv).unwrap_or(u16::MAX),
+                ma: u16::try_from(reading.ma.unsigned_abs()).unwrap_or(u16::MAX),
+                mw: reading.mw(),
+            });
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            {
+                if session_reset != input.lab.reset {
+                    session = Default::default();
+                    session_reset = input.lab.reset;
+                }
+                let was = session.done;
+                session.sample(read_ms, history_sample, input.lab.config, dips.active());
+                if was != session.done {
+                    dirty = true;
+                    last_key = Instant::now();
+                }
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            let elapsed = energy.totals.elapsed_ms;
             energy.sample(
                 read_ms,
                 sample.map(|reading| (reading.mv, reading.ma)),
                 input.settings.timer_mode,
             );
-            power_history.sample(
-                read_ms,
-                sample.map(|reading| power_history::Sample {
-                    mv: u16::try_from(reading.mv).unwrap_or(u16::MAX),
-                    ma: u16::try_from(reading.ma.unsigned_abs()).unwrap_or(u16::MAX),
-                    mw: reading.mw(),
-                }),
-            );
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if session.done && input.lab.config.pause {
+                energy.totals.elapsed_ms = elapsed;
+            }
+            let automatic = input.graph_window == power_history::GraphWindow::Auto;
+            power_history.sample(read_ms, history_sample);
             #[cfg(not(feature = "charging-logs"))]
             {
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                if page == Page::Open(button_logic::Open::Dips)
+                    && input.lab.panel == firmware_core::lab::Panel::Events
+                {
+                    super::EVENT_TARGET.store(
+                        session.target(input.lab.event, &power_history),
+                        Ordering::Relaxed,
+                    );
+                }
                 let new_value =
                     graph_readout.update(read_ms, power_history.live(), input.graph_trace);
-                dirty |= new_value && matches!(view, View::Graph(_));
+                dirty |= new_value
+                    && !reviewing
+                    && matches!(view, View::Graph(_))
+                    && !(inspecting && input.cursors.history.is_some());
             }
             // Refresh fast graphs and their live readings on each meter poll.
             #[cfg(feature = "charging-logs")]
             let live_graph = true;
             #[cfg(not(feature = "charging-logs"))]
-            let live_graph = !inspecting;
+            let live_graph = !inspecting && !reviewing;
+            #[cfg(not(feature = "charging-logs"))]
+            if live_graph {
+                super::AUTO_SECONDS.store(power_history.auto_span().seconds(), Ordering::Relaxed);
+            }
             dirty |= live_graph
-                && input.graph_window.fast()
+                && (input.graph_window.fast() || automatic)
                 && matches!(view, View::Graph(_) | View::Stats);
             // The graph's readings count toward the overview's peaks.
             if (reads_current || matches!(view, View::Graph(_) | View::Stats))
@@ -481,8 +585,10 @@ pub async fn meter_task(
             dirty |= view == View::Energy;
         }
 
-        while let Ok(transaction) = dm_sniff::TRANSACTIONS.try_receive() {
-            passive_lines.decoded(&transaction);
+        if !cfg!(feature = "pd-only") {
+            while let Ok(transaction) = dm_sniff::TRANSACTIONS.try_receive() {
+                passive_lines.decoded(&transaction);
+            }
         }
         let mut line_scanned = false;
         if let Some(update) = line_updates.try_changed() {
@@ -508,49 +614,63 @@ pub async fn meter_task(
             ripple_reading = update;
             changed |= view == View::Ripple;
         }
-        if let Some(update) = scp_updates.try_changed() {
-            scp_status = Some(update);
-            dirty = true;
-        }
-        if let Some(update) = fcp_updates.try_changed() {
-            fcp_status = Some(update);
-            dirty |= matches!(view, View::Fcp { .. });
-        }
-        if let Some(update) = afc_updates.try_changed() {
-            afc_status = Some(update);
-            dirty |= matches!(view, View::Afc { .. });
-        }
-        if let Some(update) = qc_updates.try_changed() {
-            qc_status = update;
-            qc_findings = match update {
-                qc_drive::Status::Detected(report) => Some(QcFindings::Detected(report)),
-                qc_drive::Status::Failed(failure) => Some(QcFindings::Failed(failure)),
-                _ => qc_findings,
-            };
-            changed |= view.quick_charge();
-        }
-        if qc_status != qc_drive::Status::Off {
-            passive_lines.reset();
-            if driven.take().is_some() {
-                dirty |= view == View::Overview;
+        if !cfg!(feature = "pd-only") {
+            if let Some(update) = scp_updates.as_mut().and_then(|rx| rx.try_changed()) {
+                scp_status = Some(update);
+                dirty = true;
             }
-        } else if line_scanned {
-            let vbus_mv = reading(last_raw_v, last_raw_i, input.settings.calibration).map(|r| r.mv);
-            let next = match lines {
-                Some(lines) => {
-                    passive_lines.update(now.as_millis(), lines.dp_mv, lines.dm_mv, vbus_mv)
+            if let Some(update) = fcp_updates.as_mut().and_then(|rx| rx.try_changed()) {
+                fcp_status = Some(update);
+                dirty |= matches!(view, View::Fcp { .. });
+            }
+            if let Some(update) = afc_updates.as_mut().and_then(|rx| rx.try_changed()) {
+                afc_status = Some(update);
+                dirty |= matches!(view, View::Afc { .. });
+            }
+            if let Some(update) = qc_updates.as_mut().and_then(|rx| rx.try_changed()) {
+                qc_status = update;
+                qc_findings = match update {
+                    qc_drive::Status::Detected(report) => Some(QcFindings::Detected(report)),
+                    qc_drive::Status::Failed(failure) => Some(QcFindings::Failed(failure)),
+                    _ => qc_findings,
+                };
+                changed |= view.quick_charge();
+            }
+            if qc_status != qc_drive::Status::Off {
+                passive_lines.reset();
+                if driven.take().is_some() {
+                    dirty |= view == View::Overview;
                 }
-                None => {
-                    passive_lines.idle();
-                    None
+            } else if line_scanned {
+                let vbus_mv =
+                    reading(last_raw_v, last_raw_i, input.settings.calibration).map(|r| r.mv);
+                let next = match lines {
+                    Some(lines) => {
+                        passive_lines.update(now.as_millis(), lines.dp_mv, lines.dm_mv, vbus_mv)
+                    }
+                    None => {
+                        passive_lines.idle();
+                        None
+                    }
+                };
+                if next != driven {
+                    driven = next;
+                    dirty |= view == View::Overview;
                 }
-            };
-            if next != driven {
-                driven = next;
-                dirty |= view == View::Overview;
             }
         }
-
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let input = {
+            let mut shown = input;
+            if let Some((id, reference)) = ripple_reading.as_ref().and_then(|r| r.shot)
+                && input.scope.single
+                && id == input.scope.generation
+            {
+                shown.ripple_hold = true;
+                ripple_reference = reference;
+            }
+            shown
+        };
         let secs = now.as_secs() as u32;
         let pulses = PULSES.load(Ordering::Relaxed);
         // A latched bus turns the heartbeat dot red on the meter page.
@@ -576,7 +696,9 @@ pub async fn meter_task(
 
         #[cfg(feature = "charging-logs")]
         let inspecting = false;
-        if !inspecting && matches!(view, View::Graph(_)) {
+        #[cfg(feature = "charging-logs")]
+        let reviewing = false;
+        if !inspecting && !reviewing && matches!(view, View::Graph(_)) {
             let pixel = ui::graph_pixel(input.graph_window, Instant::now().as_millis());
             dirty |= pixel != graph_pixel;
             graph_pixel = pixel;
@@ -616,6 +738,10 @@ pub async fn meter_task(
                     last_raw_i,
                     peaks,
                     power_history: &power_history,
+                    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                    session: &session,
+                    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                    key_ms,
                     #[cfg(not(feature = "charging-logs"))]
                     graph_live: graph_readout.sample,
                     #[cfg(not(feature = "charging-logs"))]
@@ -656,9 +782,32 @@ pub async fn meter_task(
             }
             #[cfg(feature = "charging-logs")]
             snapshots.finish(frame, secs);
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if session.done
+                && (view == View::Overview
+                    || (matches!(view, View::Graph(None))
+                        && now.as_millis().saturating_sub(session.since) < 4000))
+            {
+                ui::lab::alert(canvas, input.lab.config.pause);
+            }
+            #[cfg(not(feature = "charging-logs"))]
+            csv.overlay(canvas, view == View::Overview, Instant::now().as_millis());
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if input.lab.night {
+                for pixel in frame.iter_mut() {
+                    *pixel = firmware_core::lab::warm(pixel.swap_bytes()).swap_bytes();
+                }
+            }
             let frame_start = Instant::now();
             unsafe {
                 panel::flush(fb, current_rotation).await;
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            {
+                session.frame(Instant::now().as_millis());
+                if let Some(key) = pending_key.take() {
+                    key_ms = Some((Instant::now().as_millis() as u32).wrapping_sub(key));
+                }
             }
             frame_time.add(Instant::now(), frame_start.elapsed().as_millis() as u32);
         }
@@ -675,6 +824,10 @@ struct FrameState<'a> {
     last_raw_i: Option<u16>,
     peaks: ui::Peaks,
     power_history: &'a History,
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    session: &'a firmware_core::lab::Session,
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    key_ms: Option<u32>,
     #[cfg(not(feature = "charging-logs"))]
     graph_live: Option<power_history::Sample>,
     #[cfg(not(feature = "charging-logs"))]
@@ -760,10 +913,26 @@ fn draw_view(
         View::Stats => {
             #[cfg(not(feature = "charging-logs"))]
             if state.page == Page::Open(button_logic::Open::Dips) {
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                if input.lab.panel != firmware_core::lab::Panel::Dips {
+                    ui::lab::draw(
+                        canvas,
+                        header,
+                        state.session,
+                        input.lab,
+                        super::EVENT_TARGET.load(Ordering::Relaxed) & 0x7fff != 0,
+                    );
+                    return None;
+                }
                 ui::draw_dips(canvas, header, state.dips);
                 return None;
             }
             ui::draw_stats(canvas, header, state.power_history, input.graph_window);
+            None
+        }
+        #[cfg(not(feature = "charging-logs"))]
+        View::Graph(Some(button_logic::GraphFocus::Csv(trace))) => {
+            crate::csv_lite::draw_saved(canvas, header, trace);
             None
         }
         View::Graph(focus) => {
@@ -777,6 +946,9 @@ fn draw_view(
                 state.power_history,
                 ui::GraphView {
                     trace: input.graph_trace,
+                    #[cfg(not(feature = "charging-logs"))]
+                    window: input.graph_source(),
+                    #[cfg(feature = "charging-logs")]
                     window: input.graph_window,
                     focus,
                     reset_hold: input.reset_hold,
@@ -807,7 +979,11 @@ fn draw_view(
             None
         }
         View::Ripple => {
-            ui::draw_ripple(
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            let draw = ui::draw_configured;
+            #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+            let draw = ui::draw_ripple;
+            draw(
                 canvas,
                 header,
                 &ui::Ripple {
@@ -828,7 +1004,19 @@ fn draw_view(
                         _ => None,
                     },
                 },
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                input.scope,
             );
+            None
+        }
+        View::Scp { .. }
+        | View::Fcp { .. }
+        | View::Afc { .. }
+        | View::Qc2(_)
+        | View::Probe
+        | View::Qc3 { .. }
+            if cfg!(feature = "pd-only") =>
+        {
             None
         }
         View::Scp { probing } => {
@@ -1014,14 +1202,24 @@ fn draw_view(
                     detail,
                     &mut core::iter::once(pd::lines(&observation))
                         .chain(pd::startup_lines(&observation))
-                        .chain(pd::caps_lines(&observation))
                         .map(pd::widen)
+                        .chain(pd::caps_lines(&observation))
                         .chain(
                             (0..pd::port_sections(&observation))
                                 .map(|section| pd::port_lines(&observation, section)),
                         ),
                     top,
                     scrolling,
+                ),
+                Detail::Charger if cfg!(feature = "pd-only") => ui::draw_detail_mode(
+                    canvas,
+                    header,
+                    detail,
+                    &mut (0..pd::partner_sections(&observation))
+                        .map(|section| pd::partner_lines(&observation, section)),
+                    top,
+                    scrolling,
+                    observation.cable_test,
                 ),
                 Detail::Charger => {
                     // The PD offer, Quick Charge, then the rest of
@@ -1065,30 +1263,30 @@ fn draw_view(
                             if section < offer {
                                 pd::partner_lines(&observation, section)
                             } else if section < scp_section {
-                                ui::qc_charger_lines(qc, mode, section - offer)
+                                pd::widen(ui::qc_charger_lines(qc, mode, section - offer))
                             } else if section == scp_section {
-                                ui::scp_charger_lines(
+                                pd::widen(ui::scp_charger_lines(
                                     scp,
                                     scp_ratings,
                                     scp_status
                                         .filter(|(attempt, _)| *attempt == input.scp_attempt)
                                         .map(|(_, status)| status),
-                                )
+                                ))
                             } else if section == fcp_section {
-                                ui::fcp_charger_lines(
+                                pd::widen(ui::fcp_charger_lines(
                                     fcp,
                                     input.fcp_adapter,
                                     fcp_status
                                         .filter(|(attempt, _)| *attempt == input.fcp_attempt)
                                         .map(|(_, status)| status),
-                                )
+                                ))
                             } else if section == afc_section {
-                                ui::afc_charger_lines(
+                                pd::widen(ui::afc_charger_lines(
                                     afc,
                                     afc_status
                                         .filter(|(attempt, _)| *attempt == input.afc_attempt)
                                         .map(|(_, status)| status),
-                                )
+                                ))
                             } else {
                                 pd::partner_lines(&observation, section - qc_sections - 3)
                             }
@@ -1137,6 +1335,12 @@ fn draw_view(
                         render::system_lines(counters, bus_failed(), env!("CARGO_PKG_VERSION"))
                             .into_iter()
                             .chain([storage_diag::lines()]);
+                    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                    let sections = sections.chain([runtime_lines(
+                        state.session.fps,
+                        state.key_ms,
+                        Instant::now().as_secs(),
+                    )]);
                     #[cfg(feature = "charging-logs")]
                     let sections =
                         sections.chain(core::iter::once_with(|| state.journal.system_lines()));
@@ -1149,4 +1353,47 @@ fn draw_view(
             Some((detail, view))
         }
     }
+}
+
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub fn runtime_lines(fps: u16, key_ms: Option<u32>, now: u64) -> ui::Lines {
+    use crate::render::{decimal, put};
+    unsafe extern "C" {
+        static __sdata: u8;
+        static __edata: u8;
+        static __sidata: u8;
+        static __supper: u8;
+        static __eupper: u8;
+        static _stack_end: u8;
+    }
+    use core::ptr::addr_of;
+    let data = addr_of!(__sdata) as u32;
+    let flash = (addr_of!(__sidata) as u32 - 0x10000)
+        + (addr_of!(__edata) as u32 - data)
+        + (addr_of!(__eupper) as u32 - addr_of!(__supper) as u32);
+    // The RGB565 framebuffer occupies a separate bank.
+    let ram = addr_of!(_stack_end) as u32 - data + 240 * 135 * 2;
+    let mut r = [[b' '; 24]; 8];
+    put(&mut r[0], b"INSTRUMENTS");
+    put(&mut r[1], b"CPU     MHz");
+    decimal(
+        &mut r[1],
+        4,
+        3,
+        crate::CPU_HZ.load(core::sync::atomic::Ordering::Relaxed) / 1_000_000,
+    );
+    put(&mut r[2], b"UP              s");
+    decimal(&mut r[2], 4, 10, now as u32);
+    put(&mut r[3], b"FPS");
+    decimal(&mut r[3], 4, 3, fps.into());
+    put(&mut r[4], b"STATIC RAM        B");
+    decimal(&mut r[4], 11, 6, ram);
+    put(&mut r[5], b"APP FLASH         B");
+    decimal(&mut r[5], 11, 6, flash);
+    put(&mut r[6], b"KEY-FRAME ---- ms");
+    if let Some(dt) = key_ms {
+        decimal(&mut r[6], 10, 4, dt.min(9999));
+    }
+    put(&mut r[7], b"BASE 0F8635C + ANALYTICS");
+    r
 }

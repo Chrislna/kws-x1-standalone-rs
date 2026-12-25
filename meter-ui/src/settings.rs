@@ -1,12 +1,11 @@
 use super::overview::OVERVIEW_HEIGHT;
 use super::pd_triggers::value_box;
 use super::*;
-use firmware_core::buttons::SettingsFocus;
+use firmware_core::buttons::{SettingsFocus, ShortcutPage};
 use firmware_core::calibration::{Calibration, Quantity, Step, Wizard};
 use firmware_core::settings::{BRIGHTNESS_PERCENT, Item, Rotation, Settings};
 
-// Both layouts end at y=115 and leave the footer clear. Keep frames
-// the same size, with a little more space between them in Lite.
+// Both six-row layouts end at y=115 and leave the footer clear.
 const MENU_HEIGHT: u32 = 16;
 const LAST_BASELINE: i32 = 115;
 const _: () = assert!(LAST_BASELINE + 4 < HINT_BASELINE - 10);
@@ -45,6 +44,10 @@ pub fn draw_settings_for<const LOGS: bool>(
     // [`RESET_STEPS`].
     reset_hold: u8,
 ) {
+    if !LOGS && let SettingsFocus::Shortcuts(page) = focus {
+        shortcuts(target, page);
+        return;
+    }
     if let Some(snapshot) = target.snapshot() {
         values::record_settings(snapshot, settings, focus, save_status, reset_hold);
     }
@@ -92,6 +95,7 @@ pub fn draw_settings_for<const LOGS: bool>(
             Item::TimerMode => "TIMER",
             Item::Calibration => "CALIBRATION",
             Item::ChargingLogs => "CHARGING LOGS",
+            Item::Shortcuts => "SHORTCUTS",
         };
         text(
             target,
@@ -167,6 +171,16 @@ pub fn draw_settings_for<const LOGS: bool>(
                     if selected { YELLOW } else { MUTED },
                 );
             }
+            Item::Shortcuts => {
+                text(
+                    target,
+                    row_font,
+                    ">",
+                    Point::new(RIGHT - 7, baseline),
+                    HorizontalAlignment::Right,
+                    CYAN,
+                );
+            }
             Item::ChargingLogs => {}
         }
     }
@@ -196,10 +210,198 @@ pub fn draw_settings_for<const LOGS: bool>(
             SettingsFocus::EnergyMemory => "OK done  shorter = more wear",
             SettingsFocus::TimerMode => "< > elapsed/active  OK done",
             SettingsFocus::Row(Item::Calibration) => "OK calibrate  hold OK reset",
-            SettingsFocus::Row(Item::ChargingLogs) => "OK open  BACK exit",
+            SettingsFocus::Row(Item::ChargingLogs | Item::Shortcuts) => "OK open  BACK exit",
             _ => "< > row  OK edit  BACK exit",
         },
     );
+}
+
+// All hints are ASCII, using the same arrows as the rest of the UI.
+// Live and power-on chords are intentionally on separate pages.
+fn shortcuts<D: Target>(target: &mut D, page: ShortcutPage) {
+    use ShortcutPage::*;
+    let (title, rows) = match page {
+        Graph => (
+            "GRAPH LIVE   HOLD 0.5s",
+            [
+                ("< + >", "Start / stop CSV"),
+                ("OK + <", "Saved CSV"),
+                ("OK + >", "History"),
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                ("OK x2", "DETAIL 10/30/60"),
+                #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+                ("Tap OK", "Trace / time"),
+            ],
+        ),
+        Cursors => (
+            "GRAPH   CURSORS",
+            [
+                ("Tap OK", "Open selector"),
+                ("Hold OK", "Set cursor A"),
+                ("< >", "Move cursor"),
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                ("B hold OK", "A/B stats"),
+                #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+                ("OK", "Set B / finish"),
+            ],
+        ),
+        History => (
+            "HIST   OK + > ON GRAPH",
+            [
+                ("< >", "Pan"),
+                ("Hold arrow", "Pan faster"),
+                ("OK", "Zoom"),
+                ("Hold OK", "Cursors A/B"),
+            ],
+        ),
+        Csv => (
+            "CSV   OK + < ON GRAPH",
+            [
+                ("< >", "Power / V / A"),
+                ("BACK", "Live graph"),
+                ("REC", "Saves every 3s"),
+                ("Power off", "Keeps CSV"),
+            ],
+        ),
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        Stats => (
+            "STATS   OK FOR DIPS",
+            [
+                ("< >", "Cycle pages"),
+                ("Hold OK", "Clear session"),
+                ("Events OK", "Pick / jump"),
+                ("DIPS + <", "Night mode"),
+            ],
+        ),
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        Stats => (
+            "STATS   VOLTAGE DIPS",
+            [
+                ("OK", "Open DIPS"),
+                ("Hold OK", "Reset in DIPS"),
+                ("BACK", "Return to stats"),
+                ("< >", "Change tab"),
+            ],
+        ),
+        Resets => (
+            "RESET   HOLD OK 1.2s",
+            [
+                ("Overview", "Clear peaks"),
+                ("Energy", "Clear totals"),
+                ("Live graph", "Clear history"),
+                ("Calibration", "Factory values"),
+            ],
+        ),
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        Ripple => (
+            "RIPPLE   OK TO STEP",
+            [
+                ("1 / 2 / 3", "Time / Y / run"),
+                ("4 / 5", "Edge / mV"),
+                ("6 SINGLE", "< run  > arm"),
+                ("Hold OK", "Reset in menu"),
+            ],
+        ),
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        Ripple => (
+            "RIPPLE   CONTROLS",
+            [
+                ("OK x1 / x2", "Time / scale"),
+                ("3rd OK", "Run / hold"),
+                ("< >", "Change value"),
+                ("Hold OK", "Reset in menu"),
+            ],
+        ),
+        Fft => (
+            "FFT   WHILE RUNNING",
+            [
+                ("OK", "Average"),
+                ("2nd OK", "Peak hold"),
+                ("< >", "Change value"),
+                ("Hold OK", "Clear AVG / PK"),
+            ],
+        ),
+        Info if cfg!(feature = "pd-only") => (
+            "HOLD 0.5s  SINK NO LOAD",
+            [
+                ("Charger OK", "Refresh PD"),
+                ("OK + <", "5A test"),
+                ("Cable OK", "Read e-marker"),
+                ("PD page OK", "Port check"),
+            ],
+        ),
+        Info => (
+            "INFO   HOLD OK 0.5s",
+            [
+                ("ON / SINK", "No load"),
+                ("Charger", "Scan voltages"),
+                ("Cable", "Read e-marker"),
+                ("PD session", "Port check"),
+            ],
+        ),
+        Usb => (
+            "AT USB PLUG-IN ONLY",
+            [
+                ("5V PC", "OFF / no load"),
+                ("< + >", "Export CSV"),
+                ("OK + >", "Erase prompt"),
+                ("BACK + OK", "Bootloader"),
+            ],
+        ),
+    };
+    let counter = Label::number(page as u32 + 1, 0)
+        .push(b"/")
+        .fixed(ShortcutPage::ALL.len() as u32, 0);
+    text(
+        target,
+        &BOLD,
+        "SHORTCUTS",
+        Point::new(LEFT, TITLE_BASELINE),
+        HorizontalAlignment::Left,
+        YELLOW,
+    );
+    text(
+        target,
+        &BOLD,
+        counter.as_str(),
+        Point::new(RIGHT, TITLE_BASELINE),
+        HorizontalAlignment::Right,
+        CYAN,
+    );
+    rule(target, HEADER_RULE_Y);
+    let accent = if matches!(page, Resets | Usb | Info) {
+        ORANGE
+    } else {
+        GREEN
+    };
+    text(
+        target,
+        &BOLD,
+        title,
+        Point::new(LEFT, 38),
+        HorizontalAlignment::Left,
+        accent,
+    );
+    for (i, (key, action)) in rows.into_iter().enumerate() {
+        let y = 57 + i as i32 * 18;
+        text(
+            target,
+            &BOLD,
+            key,
+            Point::new(LEFT, y),
+            HorizontalAlignment::Left,
+            CYAN,
+        );
+        text(
+            target,
+            &BOLD,
+            action,
+            Point::new(RIGHT, y),
+            HorizontalAlignment::Right,
+            WHITE,
+        );
+    }
+    hint(target, &Header::Settings, "<> page  OK next  BACK exit");
 }
 
 /// Calibration page: the step's title and what to do, then the steps.

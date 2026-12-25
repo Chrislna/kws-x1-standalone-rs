@@ -556,6 +556,22 @@ const LEGACY_RECORD_TAG: u32 = 0x5e;
 const LEGACY_SCREEN_MAX: u32 = 13;
 
 impl Settings {
+    /// Keep record IDs compatible across builds. Never resume a D+/D-
+    /// probe or a PD-silent boot when installing the PD-only variant.
+    pub fn prepare_protocols(&mut self) {
+        if cfg!(feature = "pd-only") {
+            if self.next_boot.silent() {
+                self.set_next_boot(NextBoot::Normal, None);
+            } else if matches!(
+                self.resume,
+                Some(Screen::Qc2 | Screen::Qc3 | Screen::Scp | Screen::Fcp | Screen::Afc)
+            ) {
+                self.resume = None;
+            }
+            self.clear_findings();
+        }
+    }
+
     /// Restart into `boot`, opening on `resume`.
     pub fn set_next_boot(&mut self, boot: NextBoot, resume: Option<Screen>) {
         self.next_boot = boot;
@@ -714,6 +730,7 @@ pub enum Item {
     TimerMode,
     Calibration,
     ChargingLogs,
+    Shortcuts,
 }
 
 impl Item {
@@ -726,13 +743,18 @@ impl Item {
         Self::ChargingLogs,
     ];
 
-    /// The optional row is last so the remaining snapshot IDs stay stable.
+    // The full build's row numbers are used in saved snapshots. Only the
+    // last entry in the Lite menu differs, and it has no persisted state.
+    const LITE: [Self; 6] = [
+        Self::Brightness,
+        Self::Rotation,
+        Self::EnergyMemory,
+        Self::TimerMode,
+        Self::Calibration,
+        Self::Shortcuts,
+    ];
     pub fn rows(logs: bool) -> &'static [Self] {
-        if logs {
-            &Self::ALL
-        } else {
-            &Self::ALL[..Self::ALL.len() - 1]
-        }
+        if logs { &Self::ALL } else { &Self::LITE }
     }
 }
 

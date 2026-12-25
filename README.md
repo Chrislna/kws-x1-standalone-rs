@@ -1,12 +1,19 @@
 # kws-x1-standalone-rs
 
+**ANALYTICS test branch** · Run `cargo fw-lab --locked` for the PD-only
+build with session statistics, cursor estimates, events and night mode.
+[Guía en español y controles](LEEME-LARGE.md). For the simpler PD-only build
+use `cargo fw-pd --locked`. The original `cargo fw --locked` builds the full
+set of protocols.
+
 Open Rust firmware for the **KOWSI KWS-X1** USB-C power meter. Replaces the
 meter’s application while keeping the factory USB bootloader intact. Not
 affiliated with or endorsed by KOWSI.
 
 **This fork defaults to Lite.** Live monitoring, PD Sniff, the three-hour graph,
-Energy Memory and USB firmware installation remain available. Charging sessions,
-page snapshots and USB disk export require the optional `charging-logs` feature.
+Energy Memory and USB firmware installation remain available. [CSV Lite](docs/meter-guide.md#csv-lite)
+records one session at three-second intervals and exports MEDIDAS.CSV over USB.
+The optional `charging-logs` feature selects the multi-session logger with PD events and snapshots.
 See [build options](docs/development.md#build-and-validation).
 
 [Open Web Viewer](https://kralonur.github.io/kws-x1-standalone-rs/) · [Flashing](docs/flashing.md) · [Meter guide](docs/meter-guide.md) · [Screen gallery (29)](docs/meter-guide.md#screens) · [Charging Logs](#charging-logs) · [Protocols](docs/protocols.md) · [Development](docs/development.md)
