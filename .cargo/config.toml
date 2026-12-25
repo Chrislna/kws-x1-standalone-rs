@@ -3,3 +3,13 @@
 fw = "build --release -p firmware --target thumbv7em-none-eabihf"
 fw-pd = "build --release -p firmware --target thumbv7em-none-eabihf --features pd-only"
 fw-lab = "build --release -p firmware --target thumbv7em-none-eabihf --features instruments"
+
+# The PD engine reads the board's clock. Most desktop tests never run it, but MSVC
+# still wants the symbols; without a clock of their own they abort if they get there.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = [
+    "-Clink-arg=/ALTERNATENAME:_embassy_time_now=abort",
+    "-Clink-arg=/ALTERNATENAME:_embassy_time_schedule_wake=abort",
+    "-Clink-arg=/ALTERNATENAME:_critical_section_1_0_acquire=abort",
+    "-Clink-arg=/ALTERNATENAME:_critical_section_1_0_release=abort",
+]

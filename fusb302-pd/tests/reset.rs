@@ -10,7 +10,7 @@ use embedded_hal_async::{
 };
 use fusb302_pd::{
     config::Error,
-    port::{Board, Inspection, restore as reset},
+    port::{Board, Inspection, overhear, overheard, restore as reset},
     snapshot::{Snapshot, snapshot},
     startup::Diagnostic,
 };
@@ -22,6 +22,7 @@ const MEASURE: usize = 0x04;
 const CONTROL3: usize = 0x09;
 const POWER: usize = 0x0b;
 const RESET: usize = 0x0c;
+const INTERRUPT: usize = 0x42;
 const STATUS0: usize = 0x40;
 const STATUS1: usize = 0x41;
 
@@ -248,4 +249,29 @@ fn a_startup_check_left_uncertain_recovers() {
     let after = restore(&mut chip).expect("verified");
     ready(Diagnostic::once(values(), MDAC).run(&mut chip, &mut NoDelay, after))
         .expect("measures again");
+}
+
+/// After a reset the meter may still wait for a charger that starts over by itself.
+/// It listens on the session's CC and answers nothing.
+#[test]
+fn a_charger_is_overheard_without_an_answer() {
+    const I_CRC_CHK: u8 = 1 << 4;
+    for (pin, switches0) in [(Some(1), 0x07), (Some(2), 0x0b), (None, 0x07)] {
+        let mut chip = Chip::mid_session();
+        restore(&mut chip).expect("verified");
+        chip.writes.clear();
+        ready(overhear(&mut chip, pin)).expect("listens");
+        // Rd stays on both CCs. SWITCHES1 keeps automatic GoodCRC and both
+        // transmitters off, and nothing goes into the FIFO.
+        assert_eq!(chip.writes, [(SWITCHES0, switches0), (POWER, 0x0f)]);
+        assert_eq!(chip.registers[SWITCHES1], 0x20);
+
+        assert!(!ready(overheard(&mut chip)), "a quiet line");
+        chip.registers[INTERRUPT] = !I_CRC_CHK;
+        assert!(!ready(overheard(&mut chip)), "noise is no message");
+        chip.registers[INTERRUPT] = I_CRC_CHK;
+        assert!(ready(overheard(&mut chip)), "a valid message");
+        chip.transfers = 0;
+        assert!(!ready(overheard(&mut chip)), "a dead bus says nothing");
+    }
 }

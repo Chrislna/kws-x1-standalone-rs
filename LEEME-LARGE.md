@@ -312,7 +312,10 @@ registros. Si son correctos, sigue midiendo. El bus solo se cierra si falla una
 transferencia o esa comprobación.
 
 - PD queda parado hasta volver a conectar el cargador. INFO > PD SESSION
-  conserva el código del fallo en `ERR:`.
+  conserva el código del fallo en `ERR:`. En la prueba de 5 A, BACK
+  reinicia el medidor sin desenchufarlo.
+- En ON/SINK, el chip se reinicia también en cada arranque. Puede conservar
+  sus registros tras un corte tan corto que solo reinicia el medidor.
 - El cargador deja de recibir respuestas del medidor, así que puede cortar la
   salida un momento y volver a 5 V por su cuenta.
 - En OFF/PASS el chip no se reinicia, porque volvería a conectar las
@@ -320,6 +323,22 @@ transferencia o esa comprobación.
   sigue cerrando el bus.
 
 Comprobado con un chip simulado, no con un medidor real.
+
+## Motor PD de pd-stack-rs
+
+Esta rama cambia el motor PD por el de kralonur, `pd-stack-rs`, con sus cinco
+arreglos posteriores. Los menús y las páginas son los mismos.
+
+- Tras un error de línea en la prueba de 5 A, PD sigue funcionando.
+- Si el cargador no baja la tensión tras un reinicio pero vuelve a ofrecer PD,
+  un escaneo guardado continúa sin desenchufar.
+- CHARGER muestra `PD STOPPED, ERROR xxxx` si PD se para antes de la primera
+  oferta. La lista de códigos de [la guía](docs/meter-guide.md) es más corta.
+- OFF/PASS conserva el arranque y la escucha de esta variante.
+- PD-only ya no cabe en un solo paso: se instala en dos, como Lite e INSTRUMENTS.
+
+No está probado en un medidor real. Los tests lo usan contra un cargador y un
+cable simulados.
 
 ## Potencia por perfil de carga
 
