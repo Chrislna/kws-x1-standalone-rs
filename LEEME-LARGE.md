@@ -2,10 +2,72 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## ANALYTICS · ampliación de COMPACT
+
+Esta versión se identifica por ANALYTICS en INFO > SYSTEM. Compila la
+aplicación con `cargo fw-lab --locked` y el segundo instalador USB con
+`--features instruments,usb-install`. Usa la misma identidad de fabricante
+en la compilación del instalador y del flasheador. Las pruebas específicas
+de estas pantallas se ejecutan con `--features instruments`.
+
+### Medición entre cursores
+
+1. En GRAPH selecciona POWER para estimar energía, CURRENT para carga o
+   VOLTAGE para voltaje medio. También sirven ZOOM y DETAIL.
+2. Pulsa OK para abrir el selector. Dentro del selector mantén OK para
+   congelar la curva y activar A. Mantener OK en directo borra la gráfica.
+3. Mueve A con las flechas. Pulsa OK, mueve B y mantén OK con B activo.
+   A/B EST muestra el intervalo, el tiempo con datos, la media y, en
+   potencia o corriente, la estimación en mWh o mAh.
+4. Las flechas ajustan B. BACK o una pulsación larga de OK vuelve a la
+   misma gráfica congelada. El OK corto conserva la salida habitual.
+   También se puede abrir el resumen desde el cursor B de HIST.
+
+La media pondera cada valor por el tiempo desde su marca hasta la siguiente
+y excluye los intervalos vacíos. El orden de A y B es indiferente.
+Por ejemplo, 6 W durante 30 s equivalen a 50 mWh. Si los cursores coinciden
+o no hay tiempo válido aparecen guiones. Los valores provienen de la curva.
+Los máximos de 200 ms y los bloques antiguos de hasta 30 s pueden elevar la
+estimación. Las pausas dentro de un bloque agregado pueden quedar ocultas.
+Para medir la energía total usa ENERGY, que integra las lecturas originales.
+
+### Tres páginas nuevas en STATS
+
+Pulsa OK en STATS para entrar en DIPS. Cada toque de izquierda abre la
+siguiente página de esta lista.
+
+1. NIGHT. OK activa o desactiva colores cálidos y brillo del 10 %. Si
+   Dim after está activado, al cumplirse el plazo se reduce al 5 %.
+   Al salir del modo nocturno vuelve el brillo configurado. NIGHT se
+   desactiva al apagar. El tono se aplica a todas las páginas normales.
+2. STABILITY. Media de tensión, desviación estándar de población en mV,
+   coeficiente de variación en porcentaje y diferencia entre máximo y
+   mínimo. Incluye los cambios de tensión negociados durante la sesión.
+   CV significa coeficiente de variación en esta página. Se calcula como
+   100 por la desviación dividida por la media. Con media cero aparece --.
+3. MIN/MAX. OK alterna potencia, tensión y corriente absoluta. Uptime usa
+   segundos desde el encendido y conserva el primer instante de cada extremo.
+
+Las dos páginas estadísticas cuentan cada lectura válida del medidor, con
+la cadencia habitual de unos 100 ms. Para una prueba a tensión estable,
+mantén OK en SESSION o ENERGY dentro de STATS tras la negociación. Esto
+reinicia también EVENTS pero conserva la gráfica, los acumulados de la
+pestaña principal ENERGY y el CSV.
+
+### Posibles interrupciones en EVENTS
+
+PAUSE? aparece al recuperarse la corriente. Se requiere al menos 1 s a
+100 mA o más, una bajada brusca a 30 mA o menos y el retorno a 100 mA o
+más entre 0,2 y 10 s después. Uptime marca el comienzo y Duration mide
+hasta la recuperación. Una lectura inválida o un hueco de más de 500 ms
+cancela la detección. Puede ser una pausa normal del dispositivo. No
+prueba una desconexión física. Si se apaga el medidor, el evento no se
+puede registrar. Estas funciones usan RAM y no añaden escrituras en flash.
+
 ## COMPACT · revisión de DETAIL
 
 Se mantienen los botones, las escalas, el muestreo y el formato de los
-registros. En INFO > SYSTEM aparece la marca COMPACT.
+registros. En la versión anterior, INFO > SYSTEM mostraba COMPACT.
 
 - EVENTS abre el intervalo que contiene la hora del suceso. Antes, un
   pico registrado a los 28,95 s podía enviar el cursor a los 29,00 s.

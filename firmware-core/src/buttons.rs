@@ -1912,6 +1912,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
         }
         #[cfg(not(feature = "charging-logs"))]
         if let Page::Open(Open::Graph(focus)) = self.input.page {
+            #[cfg(feature = "instruments")]
+            if focus == GraphFocus::CursorB {
+                self.input.cursors.summary ^= true;
+                return Some(None);
+            }
             if matches!(focus, GraphFocus::Trace | GraphFocus::Window) {
                 self.input.cursors.start();
                 self.input.page = Page::Open(Open::Graph(GraphFocus::CursorA));
@@ -2045,6 +2050,13 @@ impl<const LOGS: bool> Navigation<LOGS> {
     }
 
     fn back(&mut self) {
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if self.input.page == Page::Open(Open::Graph(GraphFocus::CursorB))
+            && self.input.cursors.summary
+        {
+            self.input.cursors.summary = false;
+            return;
+        }
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         if self.input.page == Page::Open(Open::Dips) && self.input.lab.edit != 0 {
             self.input.lab.edit = 0;
@@ -2339,6 +2351,10 @@ impl<const LOGS: bool> Navigation<LOGS> {
 
     fn ok(&mut self) -> Option<PdCommand> {
         let input = &mut self.input;
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if input.page == Page::Open(Open::Graph(GraphFocus::CursorB)) {
+            input.cursors.summary = false;
+        }
         let (page, command) = match input.page {
             Page::Groups(tab) => (Page::Tabs(tab), None),
             #[cfg(not(feature = "charging-logs"))]
@@ -2349,6 +2365,17 @@ impl<const LOGS: bool> Navigation<LOGS> {
                     input.lab.edit = 0;
                 }
                 (Page::Open(Open::Dips), None)
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Extremes => {
+                let t = &mut input.lab.quantity;
+                *t = cycle(&GraphTrace::ALL, *t as usize, true);
+                (page, None)
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Night => {
+                input.lab.night ^= true;
+                (page, None)
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Settings => {

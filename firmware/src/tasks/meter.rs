@@ -227,7 +227,7 @@ pub async fn meter_task(
     let mut dips_reset = input.dips_reset;
     let mut graph_reset = input.graph_reset;
     let mut average = Average::default();
-    let mut brightness = input.settings.brightness;
+    let mut brightness = backlight_compare(input.settings);
     // Reads are paced by an absolute deadline, never by subtracting from an
     // `Instant` (embassy-time panics on underflow, e.g. `Instant::now() - 200ms`
     // right after boot). The first read is due one period late on purpose: the
@@ -411,11 +411,22 @@ pub async fn meter_task(
                 .brightness(level.brightness, last_key.elapsed().as_secs());
             level
         };
-        if effective.brightness != brightness {
-            brightness = effective.brightness;
+        let pwm = backlight_compare(effective);
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let pwm = if input.lab.night {
+            let dim = input.lab.config.dim;
+            firmware_core::lab::night_pwm(
+                crate::BACKLIGHT_PERIOD,
+                dim != 0 && last_key.elapsed().as_secs() >= u64::from(dim),
+            )
+        } else {
+            pwm
+        };
+        if pwm != brightness {
+            brightness = pwm;
             // The compare is inside the period by construction; on an error
             // the previous level simply stays.
-            backlight.set_compare(backlight_compare(effective)).ok();
+            backlight.set_compare(pwm).ok();
         }
 
         // `tilt_task` owns the sensed orientation (it flipped and reconfigured
@@ -781,6 +792,12 @@ pub async fn meter_task(
             }
             #[cfg(not(feature = "charging-logs"))]
             csv.overlay(canvas, view == View::Overview, Instant::now().as_millis());
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if input.lab.night {
+                for pixel in frame.iter_mut() {
+                    *pixel = firmware_core::lab::warm(pixel.swap_bytes()).swap_bytes();
+                }
+            }
             let frame_start = Instant::now();
             unsafe {
                 panel::flush(fb, current_rotation).await;
@@ -1377,6 +1394,6 @@ pub fn runtime_lines(fps: u16, key_ms: Option<u32>, now: u64) -> ui::Lines {
     if let Some(dt) = key_ms {
         decimal(&mut r[6], 10, 4, dt.min(9999));
     }
-    put(&mut r[7], b"BASE 0F8635C + COMPACT");
+    put(&mut r[7], b"BASE 0F8635C + ANALYTICS");
     r
 }

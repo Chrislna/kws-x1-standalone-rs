@@ -365,6 +365,14 @@ pub fn draw_scope<D: Target>(
     draw_header(target, header);
     #[cfg(not(feature = "charging-logs"))]
     let frozen = tools.cursors.map(|(data, _)| data);
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    if let Some((data, pos)) = tools.cursors
+        && pos.summary
+        && focus == Some(GraphFocus::CursorB)
+    {
+        super::lab::interval(target, header, data, pos, trace);
+        return;
+    }
     let mixed = window == GraphWindow::Auto;
     // Keep the selected point in the middle until the viewport reaches
     // either end. All times are relative to the same frozen second.

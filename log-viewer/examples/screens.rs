@@ -820,12 +820,19 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
             Panel::Energy,
             Panel::Events,
             Panel::Settings,
+            Panel::Extremes,
+            Panel::Stability,
+            Panel::Night,
+            Panel::Events,
         ][P],
+        night: P == 6,
         edit: if P == 3 { 3 } else { 0 },
         ..Default::default()
     };
     for t in 0..=2500 {
-        let ma = if t < 900 {
+        let ma = if P == 7 {
+            if (2460..2472).contains(&t) { 22 } else { 700 }
+        } else if t < 900 {
             1400
         } else if t < 2300 {
             550
@@ -835,7 +842,13 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
         session.sample(
             t * 100 + 100,
             Some(firmware_core::power_history::Sample {
-                mv: if t < 900 { 9000 } else { 5000 },
+                mv: if P == 5 {
+                    4990 + (t % 23) as u16
+                } else if t < 900 {
+                    9000
+                } else {
+                    5000
+                },
                 ma,
                 mw: u32::from(ma) * if t < 900 { 9 } else { 5 },
             }),
@@ -850,6 +863,56 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
         &session,
         controls,
         true,
+    );
+    if P == 6 {
+        use embedded_graphics::pixelcolor::raw::RawU16;
+        use embedded_graphics::prelude::*;
+        for pixel in &mut canvas.0 {
+            *pixel = Rgb565::from(RawU16::new(firmware_core::lab::warm(pixel.into_storage())));
+        }
+    }
+    Ok(())
+}
+#[cfg(feature = "instruments")]
+fn analysis_interval(canvas: &mut Canvas) -> Result<()> {
+    use firmware_core::buttons::GraphFocus;
+    use firmware_core::power_history::{Cursors, Frozen};
+    let mut h = History::default();
+    for i in 0..=600 {
+        h.sample(
+            i * 100,
+            Some(Sample {
+                mv: 5000,
+                ma: 1200,
+                mw: 6000,
+            }),
+        );
+    }
+    let mut pos = Cursors::default();
+    pos.start();
+    pos.a = 150;
+    pos.summary = true;
+    let window = GraphWindow::Auto;
+    let trace = GraphTrace::Power;
+    let mut f = Frozen::default();
+    f.update(&h, window, trace, Some(pos), 60_000);
+    let mut strip = Vec::new();
+    ui::draw_scope(
+        canvas,
+        &tabs(Tab::Graph, Level::Page, false, &mut strip),
+        &h,
+        GraphView {
+            trace,
+            window,
+            focus: Some(GraphFocus::CursorB),
+            reset_hold: 0,
+        },
+        60_000,
+        ui::GraphTools {
+            live: h.live(),
+            zoom: false,
+            cursors: Some((&f, pos)),
+        },
     );
     Ok(())
 }
@@ -1876,6 +1939,16 @@ fn main() -> Result<()> {
         ("lab_events", lab_page::<2>),
         #[cfg(feature = "instruments")]
         ("lab_config", lab_page::<3>),
+        #[cfg(feature = "instruments")]
+        ("analytics_extremes", lab_page::<4>),
+        #[cfg(feature = "instruments")]
+        ("analytics_stability", lab_page::<5>),
+        #[cfg(feature = "instruments")]
+        ("analytics_night", lab_page::<6>),
+        #[cfg(feature = "instruments")]
+        ("analytics_pause", lab_page::<7>),
+        #[cfg(feature = "instruments")]
+        ("analytics_interval", analysis_interval),
         #[cfg(feature = "instruments")]
         ("lab_notice", lab_notice),
         #[cfg(feature = "instruments")]

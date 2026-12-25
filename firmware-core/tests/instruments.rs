@@ -822,3 +822,25 @@ fn auto_skips_only_empty_padding_across_all_three_resolutions() {
         }
     }
 }
+
+#[cfg(feature = "instruments")]
+#[test]
+fn summary_reuses_the_frozen_selection_and_back_returns_to_b() {
+    let graph = Page::Tabs(Tab::Graph);
+    let mut nav = Nav::for_build(graph, Settings::default());
+    nav.set_history_limit(100);
+    press(&mut nav, OK, 40);
+    press(&mut nav, OK, 650);
+    press(&mut nav, LEFT, 40);
+    press(&mut nav, OK, 40);
+    let normal = press(&mut nav, RIGHT, 40);
+    assert_eq!((normal.cursors.a, normal.cursors.b), (1, 0));
+    let summary = press(&mut nav, OK, 650);
+    assert!(summary.cursors.summary);
+    assert_eq!(summary.graph_reset, 0);
+    assert_eq!(summary.csv_toggle, 0);
+    let back = press(&mut nav, BACK, 40);
+    assert_eq!(back.cursors, normal.cursors);
+    assert_eq!(back.page, normal.page);
+    assert_eq!(press(&mut nav, OK, 40).page, graph);
+}

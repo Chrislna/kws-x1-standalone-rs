@@ -1,6 +1,7 @@
 //! Session and event pages. All display strings fit the 240 px panel.
 use super::*;
 use firmware_core::lab::{Controls, Kind, NAMES, Panel, Session};
+use firmware_core::power_history::{Cursors, Frozen, GraphTrace};
 fn seconds(ms: u64) -> Label {
     Label::starting(b"").fixed_u64(ms / 1000, 0).push(b"s")
 }
@@ -101,6 +102,7 @@ pub fn draw<D: Target>(
                 Kind::Voltage => b"V CHANGE",
                 Kind::Done => b"DONE?",
                 Kind::Resume => b"RESUME",
+                Kind::Interruption => b"PAUSE?",
             };
             let value = |v: u16| {
                 Label::number(v.into(), 3).push(if matches!(e.kind, Kind::Voltage | Kind::Dip) {
@@ -118,10 +120,89 @@ pub fn draw<D: Target>(
                 ),
                 ("Type", Label::starting(name)),
                 ("Uptime", Label::starting(b"").fixed_u64(e.ms, 3).push(b"s")),
-                ("Reading", value(e.value)),
+                if e.kind == Kind::Interruption {
+                    ("Duration", Label::number(u32::from(e.before), 3).push(b"s"))
+                } else {
+                    ("Reading", value(e.value))
+                },
                 (
                     "Graph",
                     Label::starting(if available { b"AUTO" } else { b"EXPIRED" }),
+                ),
+            ]
+        }
+        Panel::Extremes => {
+            help = "< > pages  OK W/V/A";
+            let pair = s.extremes(c.quantity);
+            let reading = |i: usize| {
+                pair.map_or_else(missing, |p| {
+                    Label::number(p[i].value, 3).push(c.quantity.unit().as_bytes())
+                })
+            };
+            let when = |i: usize| {
+                pair.map_or_else(missing, |p| Label::new().fixed_u64(p[i].ms, 3).push(b"s"))
+            };
+            [
+                ("MIN/MAX", Label::starting(c.quantity.label().as_bytes())),
+                ("Min", reading(0)),
+                ("Uptime", when(0)),
+                ("Max", reading(1)),
+                ("Uptime", when(1)),
+            ]
+        }
+        Panel::Stability => {
+            help = "< > pages  BACK exit";
+            let report = s.voltage.report();
+            let span = s
+                .extremes(GraphTrace::Voltage)
+                .map(|[min, max]| max.value - min.value);
+            [
+                ("STABILITY", Label::starting(b"BUS V")),
+                (
+                    "Mean",
+                    report.map_or_else(missing, |(v, _, _)| Label::number(v, 3).push(b"V")),
+                ),
+                (
+                    "Std dev",
+                    report.map_or_else(missing, |(_, sd, _)| Label::number(sd, 2).push(b"mV")),
+                ),
+                (
+                    "CV",
+                    report
+                        .and_then(|(_, _, cv)| cv)
+                        .map_or_else(missing, |cv| Label::number(cv, 3).push(b"%")),
+                ),
+                (
+                    "Max-min",
+                    span.map_or_else(missing, |v| Label::number(v, 0).push(b"mV")),
+                ),
+            ]
+        }
+        Panel::Night => {
+            help = "< > pages  OK toggle";
+            [
+                (
+                    "NIGHT",
+                    Label::starting(if c.night { b"ON" } else { b"OFF" }),
+                ),
+                (
+                    "Palette",
+                    Label::starting(if c.night { b"Warm" } else { b"Normal" }),
+                ),
+                (
+                    "Brightness",
+                    Label::starting(if c.night { b"10%" } else { b"Settings" }),
+                ),
+                ("Dim after", units(cfg.dim, b"s")),
+                (
+                    "Dim level",
+                    Label::starting(if cfg.dim == 0 {
+                        b"--"
+                    } else if c.night {
+                        b"5%"
+                    } else {
+                        b"20%"
+                    }),
                 ),
             ]
         }
@@ -140,13 +221,68 @@ pub fn draw<D: Target>(
             ]
         }
     };
+    let active = if c.panel == Panel::Settings {
+        c.edit.checked_sub(1).map(usize::from)
+    } else {
+        Some(0)
+    };
+    table(target, header, rows, active, help);
+}
+
+fn missing() -> Label {
+    Label::starting(b"--")
+}
+
+pub(super) fn interval<D: Target>(
+    target: &mut D,
+    header: &Header<'_>,
+    data: &Frozen,
+    pos: Cursors,
+    trace: GraphTrace,
+) {
+    let v = data.interval(pos);
+    let avg = (v.area + u64::from(v.valid_ms / 2)).checked_div(u64::from(v.valid_ms));
+    let duration = |ms| Label::number(ms, 3).push(b"s");
+    let estimate = |unit| {
+        avg.map_or_else(missing, |_| {
+            Label::new().fixed_u64((v.area + 1800) / 3600, 3).push(unit)
+        })
+    };
+    let last = match trace {
+        GraphTrace::Power => ("Est energy", estimate(b"mWh" as &[u8])),
+        GraphTrace::Current => ("Est charge", estimate(b"mAh")),
+        GraphTrace::Voltage => (
+            "B",
+            data.value(pos.b.into())
+                .map_or_else(missing, |v| Label::number(v, 3).push(b"V")),
+        ),
+    };
+    let rows = [
+        ("A/B EST", Label::starting(trace.label().as_bytes())),
+        ("Span", duration(v.span_ms)),
+        ("With data", duration(v.valid_ms)),
+        (
+            "Mean",
+            avg.map_or_else(missing, |a| {
+                Label::new().fixed_u64(a, 3).push(trace.unit().as_bytes())
+            }),
+        ),
+        last,
+    ];
+    table(target, header, rows, Some(0), "< > move B  BACK plot");
+}
+
+#[inline(never)]
+fn table<D: Target>(
+    target: &mut D,
+    header: &Header<'_>,
+    rows: [(&str, Label); 5],
+    active_row: Option<usize>,
+    help: &str,
+) {
     for (i, (name, v)) in rows.into_iter().enumerate() {
         let y = 35 + 20 * i as i32;
-        let active = if c.panel == Panel::Settings {
-            c.edit == i as u8 + 1
-        } else {
-            i == 0
-        };
+        let active = active_row == Some(i);
         text(
             target,
             &BOLD,
@@ -157,7 +293,7 @@ pub fn draw<D: Target>(
         );
         text(
             target,
-            fit_text(v.len, 120),
+            fit_text(v.len, 123),
             v.as_str(),
             Point::new(RIGHT, y),
             HorizontalAlignment::Right,

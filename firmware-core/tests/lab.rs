@@ -234,3 +234,178 @@ fn expired_partial_block_does_not_jump_to_a_neighbour() {
     // The rolling block ring has reused the block starting at zero.
     assert_eq!(session.target(0, &h) & 0x7fff, 0);
 }
+
+#[test]
+fn session_extremes_keep_first_times_and_population_voltage_stats() {
+    let mut s = Session::default();
+    let cfg = Config::default();
+    assert!(s.voltage.report().is_none());
+    s.sample(50, None, cfg, false);
+    for (ms, mv, ma) in [
+        (150, 4990, 500),
+        (250, 5010, 250),
+        (350, 5010, 250),
+        (450, 4990, 500),
+    ] {
+        s.sample(
+            ms,
+            Some(Sample {
+                mv,
+                ma,
+                mw: u32::from(mv) * u32::from(ma) / 1000,
+            }),
+            cfg,
+            false,
+        );
+    }
+    let [min, max] = s.extremes(GraphTrace::Power).unwrap();
+    assert_eq!(
+        (min.ms, min.value, max.ms, max.value),
+        (250, 1252, 150, 2495)
+    );
+    assert_eq!(s.extremes(GraphTrace::Current).unwrap()[0].ms, 250);
+    assert_eq!(s.extremes(GraphTrace::Voltage).unwrap()[1].ms, 250);
+    assert_eq!(s.voltage.report(), Some((5000, 1000, Some(200))));
+    let mut s = Session::default();
+    s.sample(1, Some(Sample::default()), cfg, false);
+    assert_eq!(s.voltage.report(), Some((0, 0, None)));
+    let mut s = Session::default();
+    for t in 0..10000 {
+        s.sample(
+            t * 100,
+            Some(Sample {
+                mv: 65534 + (t % 2) as u16,
+                ..load(20)
+            }),
+            cfg,
+            false,
+        );
+    }
+    assert_eq!(s.voltage.report(), Some((65535, 50, Some(1))));
+}
+
+#[test]
+fn interruption_requires_sustained_load_and_recovery_with_no_missing_samples() {
+    for (gap, low_ms, expected) in [
+        (false, 100, false),
+        (false, 200, true),
+        (false, 10000, true),
+        (false, 10100, false),
+        (true, 600, false),
+    ] {
+        let mut s = Session::default();
+        feed(&mut s, 100, 1500, 650);
+        feed(&mut s, 1600, 1500 + low_ms, 22);
+        if gap {
+            s.sample(1600 + low_ms, None, Config::default(), false);
+        }
+        feed(
+            &mut s,
+            1600 + low_ms + u64::from(gap) * 100,
+            1900 + low_ms,
+            650,
+        );
+        let interruption = (0..s.count)
+            .filter_map(|i| s.event(i))
+            .find(|e| e.kind == Kind::Interruption);
+        assert_eq!(interruption.is_some(), expected);
+        if let Some(e) = interruption {
+            assert_eq!((e.ms, e.before, e.value), (1600, low_ms as u16, 22));
+        }
+    }
+    let mut s = Session::default();
+    feed(&mut s, 100, 1600, 0);
+    feed(&mut s, 1700, 2200, 400);
+    assert_eq!(s.count, 1);
+    assert_eq!(s.event(0).unwrap().kind, Kind::Peak);
+}
+
+#[test]
+fn interval_uses_frozen_power_and_omits_empty_bins_in_both_directions() {
+    let mut h = History::default();
+    for t in (0..=10_000).step_by(200) {
+        h.sample(t, (t != 400).then_some(load(1000)));
+    }
+    let mut f = Frozen::default();
+    let mut pos = Cursors::default();
+    pos.start();
+    f.update(
+        &h,
+        GraphWindow::Detail10,
+        GraphTrace::Power,
+        Some(pos),
+        10000,
+    );
+    assert_eq!(f.interval(pos).valid_ms, 0);
+    h.sample(10200, Some(load(5000)));
+    for (a, b) in [(49, 0), (0, 49)] {
+        pos.a = a;
+        pos.b = b;
+        let result = f.interval(pos);
+        assert_eq!(
+            (result.span_ms, result.valid_ms, result.area),
+            (9800, 9600, 48_000_000)
+        );
+    }
+}
+
+#[test]
+fn interval_weights_partial_blocks_and_seconds_at_both_auto_seams() {
+    let mut h = History::default();
+    for t in (0..=3_600_400).step_by(200) {
+        h.sample(
+            t,
+            Some(load(if t < 3_000_000 {
+                2000
+            } else if t < 3_540_000 {
+                1000
+            } else {
+                500
+            })),
+        );
+    }
+    let mut f = Frozen::default();
+    let mut pos = Cursors::default();
+    pos.start();
+    pos.history = Some(GraphWindow::Hour1);
+    f.update(&h, GraphWindow::Auto, GraphTrace::Power, Some(pos), 3600400);
+    pos.a = f.oldest();
+    let out = f.interval(pos);
+    assert_eq!(out.span_ms, 3600400);
+    assert_eq!(out.valid_ms, out.span_ms);
+    assert_eq!(
+        out.area,
+        3_000_000u64 * 10_000 + 540_000 * 5000 + 60_400 * 2500
+    );
+}
+
+#[test]
+fn night_and_stats_do_not_change_settings_or_fire_commands() {
+    let mut n = Navigation::<false>::for_build(Page::Tabs(Tab::Stats), Settings::default());
+    let mut press = |key| {
+        let mut v = Input::default();
+        for b in [key, 0] {
+            for _ in 0..DEFAULT_THRESHOLD {
+                let (input, cmd) = n.update(b);
+                assert!(cmd.is_none());
+                v = input;
+            }
+        }
+        v
+    };
+    assert_eq!(press(OK).lab.panel, Panel::Dips);
+    assert_eq!(press(LEFT).lab.panel, Panel::Night);
+    assert!(press(OK).lab.night);
+    assert_eq!(press(LEFT).lab.panel, Panel::Stability);
+    assert_eq!(press(LEFT).lab.panel, Panel::Extremes);
+    assert_eq!(press(OK).lab.quantity, GraphTrace::Voltage);
+    assert_eq!(press(OK).lab.quantity, GraphTrace::Current);
+    assert_eq!(press(OK).lab.quantity, GraphTrace::Power);
+    let v = press(BACK);
+    assert!(v.lab.night);
+    assert_eq!(v.settings, Settings::default());
+    assert_eq!(night_pwm(1875, true), 93);
+    assert_eq!(night_pwm(1875, false), 187);
+    assert_eq!(warm(0), 0);
+    assert_eq!(warm(0xf800), 0xf800);
+}

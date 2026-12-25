@@ -239,6 +239,9 @@ fn shortcuts<D: Target>(target: &mut D, page: ShortcutPage) {
                 ("Tap OK", "Open selector"),
                 ("Hold OK", "Set cursor A"),
                 ("< >", "Move cursor"),
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                ("B hold OK", "A/B stats"),
+                #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
                 ("OK", "Set B / finish"),
             ],
         ),
@@ -267,7 +270,7 @@ fn shortcuts<D: Target>(target: &mut D, page: ShortcutPage) {
                 ("< >", "Cycle pages"),
                 ("Hold OK", "Clear session"),
                 ("Events OK", "Pick / jump"),
-                ("Setup OK", "Edit options"),
+                ("DIPS + <", "Night mode"),
             ],
         ),
         #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]

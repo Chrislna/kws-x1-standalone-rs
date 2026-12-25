@@ -43,11 +43,16 @@ pub enum Panel {
     Energy,
     Events,
     Settings,
+    Extremes,
+    Stability,
+    Night,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
     pub config: Config,
     pub panel: Panel,
+    pub night: bool,
+    pub quantity: GraphTrace,
     pub edit: u8,
     pub event: u8,
     pub reset: u8,
@@ -57,7 +62,9 @@ impl Controls {
         if self.edit == 0 {
             use Panel::*;
             self.panel = cycle(
-                &[Dips, Session, Energy, Events, Settings],
+                &[
+                    Dips, Session, Energy, Events, Settings, Extremes, Stability, Night,
+                ],
                 self.panel,
                 right,
             );
@@ -90,6 +97,7 @@ pub enum Kind {
     Voltage,
     Done,
     Resume,
+    Interruption,
 }
 impl Kind {
     pub fn trace(self) -> GraphTrace {
@@ -107,8 +115,85 @@ pub struct Event {
     pub before: u16,
 }
 #[derive(Clone, Copy, Debug, Default)]
+pub struct Extreme {
+    pub ms: u64,
+    pub value: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VoltageStats {
+    pub n: u32,
+    sum: u64,
+    squares: u64,
+}
+
+impl VoltageStats {
+    fn push(&mut self, mv: u16) {
+        // Even u32::MAX readings of u16::MAX mV fit both accumulators.
+        if self.n != u32::MAX {
+            let v = u64::from(mv);
+            self.n += 1;
+            self.sum += v;
+            self.squares += v * v;
+        }
+    }
+
+    /// Mean mV, population sigma in hundredths of mV, CV in 0.001%.
+    /// Centre before converting to float to retain sub-mV variance.
+    pub fn report(&self) -> Option<(u32, u32, Option<u32>)> {
+        let n = u64::from(self.n);
+        let centre = self.sum.checked_div(n)?;
+        let remainder = self.sum % n;
+        let residual = self.squares - centre * self.sum - centre * remainder;
+        let fraction = remainder as f32 / n as f32;
+        let variance = residual as f32 / n as f32 - fraction * fraction;
+        let sigma = libm::sqrtf(variance.max(0.0));
+        let cv =
+            (self.sum != 0).then(|| (100_000.0 * sigma / (centre as f32 + fraction) + 0.5) as u32);
+        Some((
+            ((self.sum + n / 2) / n) as u32,
+            (sigma * 100.0 + 0.5) as u32,
+            cv,
+        ))
+    }
+}
+
+// Report a possible interruption only after recovery. Missing samples,
+// slow taper and prolonged standby must not be interpreted as disconnects.
+#[derive(Clone, Copy, Debug, Default)]
+struct Interruption {
+    loaded_ms: u16,
+    low: Option<(u64, u16)>,
+}
+impl Interruption {
+    fn update(&mut self, ms: u64, dt: u16, previous: u16, ma: u16) -> Option<(u64, u16, u16)> {
+        if let Some((start, value)) = self.low {
+            let duration = ms - start;
+            if duration > 10_000 || ma >= 100 {
+                self.low = None;
+                if (200..=10_000).contains(&duration) && ma >= 100 {
+                    return Some((start, value, duration as u16));
+                }
+            }
+        }
+        if ma >= 100 && previous >= 100 {
+            self.loaded_ms = self.loaded_ms.saturating_add(dt);
+        } else {
+            if self.loaded_ms >= 1000 && ma <= 30 {
+                self.low = Some((ms, ma));
+            }
+            self.loaded_ms = 0;
+        }
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Session {
     log: [Event; SLOTS],
+    extremes: [[Extreme; 2]; 3],
+    pub voltage: VoltageStats,
+    interruption: Interruption,
     pub count: u8,
     last: Option<(u64, Sample)>,
     pub started: u64,
@@ -136,6 +221,22 @@ pub struct Session {
     frame_ms: u64,
 }
 impl Session {
+    pub fn extremes(&self, trace: GraphTrace) -> Option<[Extreme; 2]> {
+        (self.voltage.n > 0).then(|| self.extremes[trace as usize])
+    }
+    fn observe(&mut self, ms: u64, sample: Sample) {
+        for trace in GraphTrace::ALL {
+            let [min, max] = &mut self.extremes[trace as usize];
+            let value = trace.value(sample);
+            if self.voltage.n == 0 || value < min.value {
+                *min = Extreme { ms, value };
+            }
+            if self.voltage.n == 0 || value > max.value {
+                *max = Extreme { ms, value };
+            }
+        }
+        self.voltage.push(sample.mv);
+    }
     pub fn event(&self, offset: u8) -> Option<Event> {
         (offset < self.count).then(|| self.log[offset as usize])
     }
@@ -179,11 +280,13 @@ impl Session {
         let old = self.last;
         self.last = s.map(|r| (ms, r));
         let Some(r) = s else {
+            self.interruption = Interruption::default();
             self.low = 0;
             self.high = 0;
             self.stable = 0;
             return;
         };
+        self.observe(ms, r);
         if self.started == 0 {
             self.started = ms.max(1);
         }
@@ -202,6 +305,7 @@ impl Session {
                 .filter(|dt| *dt > 0 && *dt <= 500)
                 .map(|d| (d, p))
         }) else {
+            self.interruption = Interruption::default();
             self.low = 0;
             self.high = 0;
             self.stable = 0;
@@ -253,6 +357,13 @@ impl Session {
                 event.value = r.ma;
                 event.ms = ms;
             }
+        }
+        if let Some((start, current, duration)) =
+            self.interruption.update(ms, dt as u16, p.ma, r.ma)
+        {
+            // The interval is only known at recovery. Its timestamp points
+            // to the first low reading, and "before" stores the duration.
+            self.add(start, Kind::Interruption, current, duration);
         }
         if cfg.end == 0 {
             return;
@@ -319,4 +430,14 @@ impl Config {
             normal
         }
     }
+}
+
+/// Night mode only changes the final frame and PWM, never stored settings.
+/// Preserve red and green distinctions while attenuating blue.
+pub fn warm(rgb: u16) -> u16 {
+    (rgb & 0xf800) | ((((rgb >> 5) & 63) * 3 / 4) << 5) | ((rgb & 31) / 3)
+}
+
+pub fn night_pwm(period: u16, idle: bool) -> u16 {
+    (u32::from(period) * if idle { 5 } else { 10 } / 100).max(1) as u16
 }

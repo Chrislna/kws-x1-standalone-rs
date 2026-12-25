@@ -575,11 +575,17 @@ pub struct Cursors {
     pub b: u16,
     /// Span of the historical viewport. Both cursors remain absolute offsets.
     pub history: Option<GraphWindow>,
+    #[cfg(feature = "instruments")]
+    pub summary: bool,
     generation: u8,
 }
 #[cfg(not(feature = "charging-logs"))]
 impl Cursors {
     pub fn start(&mut self) {
+        #[cfg(feature = "instruments")]
+        {
+            self.summary = false;
+        }
         self.a = 0;
         self.b = 0;
         self.history = None;
@@ -741,6 +747,47 @@ impl Frozen {
         let [lo, mid, hi] = *self.values[..self.visible].get(offset)?;
         let value = u32::from_le_bytes([lo, mid, hi, 0]);
         (value != 0xff_ffff).then_some(value)
+    }
+}
+
+/// Estimate from the frozen plot. Weight each retained bucket by its
+/// actual duration, including partial blocks at both AUTO joins. Exclude
+/// missing bins and never extrapolate past the end of the selection.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Interval {
+    pub span_ms: u32,
+    pub valid_ms: u32,
+    pub area: u64,
+}
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+impl Frozen {
+    pub fn interval(&self, pos: Cursors) -> Interval {
+        let mut result = Interval::default();
+        let Some((_, window, _)) = self.key else {
+            return result;
+        };
+        let age = |offset| {
+            if window == GraphWindow::Auto {
+                self.auto.age_ms(offset, self.block_phase)
+            } else {
+                window.age_ms(offset, self.block_phase)
+            }
+        };
+        let a = usize::from(pos.a.min(pos.b));
+        let b = usize::from(pos.a.max(pos.b));
+        if b >= self.visible {
+            return result;
+        }
+        result.span_ms = age(b) - age(a);
+        for i in a + 1..=b {
+            if let Some(v) = self.value(i) {
+                let ms = age(i) - age(i - 1);
+                result.valid_ms += ms;
+                result.area += u64::from(v) * u64::from(ms);
+            }
+        }
+        result
     }
 }
 
