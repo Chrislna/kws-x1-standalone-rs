@@ -1,5 +1,6 @@
 //! Volatile instruments. No new flash records or control over the USB output.
 use crate::power_history::{GraphTrace, GraphWindow, History, Sample};
+use crate::settings::BRIGHTNESS_PERCENT;
 pub const SLOTS: usize = 16;
 pub const NAMES: [&str; 5] = [
     "End below",
@@ -489,9 +490,13 @@ impl Session {
 }
 
 impl Config {
+    /// The saved brightness value to show: 20% once idle, unless `normal` is
+    /// dimmer already.
     pub fn brightness(self, normal: u8, inactive: u64) -> u8 {
-        if self.dim != 0 && inactive >= u64::from(self.dim) {
-            0
+        const IDLE: u8 = 0;
+        let percent = |value: u8| BRIGHTNESS_PERCENT.get(usize::from(value));
+        if self.dim != 0 && inactive >= u64::from(self.dim) && percent(normal) > percent(IDLE) {
+            IDLE
         } else {
             normal
         }
@@ -504,6 +509,9 @@ pub fn warm(rgb: u16) -> u16 {
     (rgb & 0xf800) | ((((rgb >> 5) & 63) * 3 / 4) << 5) | ((rgb & 31) / 3)
 }
 
-pub fn night_pwm(period: u16, idle: bool) -> u16 {
-    (u32::from(period) * if idle { 5 } else { 10 } / 100).max(1) as u16
+/// 10% of `period`, 5% once idle; never brighter than `day`, the compare that
+/// the settings alone give.
+pub fn night_pwm(period: u16, day: u16, idle: bool) -> u16 {
+    let night = (u32::from(period) * if idle { 5 } else { 10 } / 100).max(1) as u16;
+    night.min(day)
 }

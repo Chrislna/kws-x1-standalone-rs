@@ -116,7 +116,7 @@ point the way it flows (they follow the screen rotation).
 | **Charger** | the offer (`*` = needs a 5 A cable), the charger's identity, maker and peak ratings, power status and source info, the battery of a power bank or a phone powering the meter, QC, SCP, FCP and AFC results | OK to scroll; hold OK: full scan (Quick Charge, SCP/FCP identification, AFC voltage tests, PD, EPR, and the 5 A cable test with the plug in the charger) |
 | **Cable** | the cable's e-marker: a readable summary (type, speed, rating, length, alt modes, maker), identity, ratings, status and modes | OK to scroll; hold OK to read the e-marker (drops to fixed 5 V first) |
 | **System** | serial number, firmware version, estimated meter temperature, I2C bus state and counters, frame and button timing, stack use, `LAST RESET:` cause | OK to scroll |
-| **Settings** | `BRIGHTNESS` (5 levels, 60% at first), `ROTATION` (`AUTO` follows the tilt sensor, `NORMAL`, `FLIPPED`), `ENERGY MEMORY`, `TIMER`, `CALIBRATION` and either `SHORTCUTS` (Lite) or `CHARGING LOGS` (full) | Left/Right row, OK change it, Left/Right value, OK or Back done |
+| **Settings** | `BRIGHTNESS` (6 levels, 60% at first), `ROTATION` (`AUTO` follows the tilt sensor, `NORMAL`, `FLIPPED`), `ENERGY MEMORY`, `TIMER`, `CALIBRATION` and either `SHORTCUTS` (Lite) or `CHARGING LOGS` (full) | Left/Right row, OK change it, Left/Right value, OK or Back done |
 
 **PD-only controls.** In ON/SINK with no load connected, hold OK for 0.5 s
 on Charger to restart into a normal PD scan. Release the keys after each scan.
@@ -1418,7 +1418,7 @@ This is the **Settings** screen (Back on the overview): display preferences,
 energy persistence, timer mode and calibration. The full build also has
 [Charging Logs](#charging-logs).
 
-- **`BRIGHTNESS`**: five bars, 20%, 40%, 60%, 80% and 95%. Saved; the backlight
+- **`BRIGHTNESS`**: six bars, 5%, 20%, 40%, 60%, 80% and 95%. Saved; the backlight
   starts at the restored level, not always the default 60%.
 - **`ROTATION`**: `AUTO` (follows the tilt sensor once the meter has stayed
   turned for 0.3 s, so a jolt from a button press does not flip it),

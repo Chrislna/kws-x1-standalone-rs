@@ -848,6 +848,7 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
         &tabs(Tab::Stats, Level::Page, false, &mut strip),
         &session,
         controls,
+        Settings::default().brightness_percent(),
         true,
     );
     if P == 6 {
@@ -3035,6 +3036,43 @@ mod tests {
         assert_eq!(rows[5].1, b"SHORTCUTS");
         assert_eq!(rows[5].0, 115);
         assert!(!saved.texts().any(|t| t.text == b"CHARGING LOGS"));
+    }
+
+    #[test]
+    fn brightness_lights_one_more_bar_per_level_inside_its_frame() {
+        // `meter-ui`'s highlight.
+        const YELLOW: Rgb565 = Rgb565::new(31, 58, 4);
+        let mut settings = Settings::default();
+        for _ in 0..5 {
+            settings.step_brightness(false);
+        }
+        for lit in 1..=6 {
+            let mut canvas = Canvas::new();
+            ui::draw_settings_for::<false>(
+                &mut canvas,
+                &Header::Settings,
+                settings,
+                SettingsFocus::Brightness,
+                settings_store::Status::Saved,
+                0,
+            );
+            // The bars stand on the row's last line, inside the frame around
+            // them: only the frame itself touches its sides.
+            let row = |y: usize| &canvas.0[y * 240 + 154..y * 240 + 232];
+            let bottom = (0..60)
+                .rfind(|&y| {
+                    row(y)[4] == Rgb565::BLACK && row(y)[5..14].iter().all(|&c| c == YELLOW)
+                })
+                .unwrap();
+            let bars: Vec<_> = (0..6).map(|i| row(bottom)[5 + 12 * i]).collect();
+            assert_eq!(bars.iter().filter(|&&c| c == YELLOW).count(), lit);
+            assert!(bars[..lit].iter().all(|&c| c == YELLOW));
+            for y in bottom - 13..=bottom {
+                assert_eq!((row(y)[4], row(y)[74]), (Rgb565::BLACK, Rgb565::BLACK));
+            }
+            settings.step_brightness(true);
+        }
+        assert_eq!(settings.brightness_percent(), 95);
     }
 
     #[test]

@@ -430,6 +430,7 @@ pub async fn meter_task(
             let dim = input.lab.config.dim;
             firmware_core::lab::night_pwm(
                 crate::BACKLIGHT_PERIOD,
+                pwm,
                 dim != 0 && last_key.elapsed().as_secs() >= u64::from(dim),
             )
         } else {
@@ -958,6 +959,7 @@ fn draw_view(
                         header,
                         state.session,
                         input.lab,
+                        input.settings.brightness_percent(),
                         super::EVENT_TARGET
                             .lock(|shared| shared.get())
                             .point

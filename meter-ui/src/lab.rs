@@ -15,11 +15,13 @@ fn units(n: u16, unit: &[u8]) -> Label {
         Label::number(n.into(), 0).push(unit)
     }
 }
+/// `brightness` is the settings' backlight level in percent.
 pub fn draw<D: Target>(
     target: &mut D,
     header: &Header<'_>,
     s: &Session,
     c: Controls,
+    brightness: u8,
     available: bool,
 ) {
     draw_header(target, header);
@@ -184,6 +186,8 @@ pub fn draw<D: Target>(
         }
         Panel::Night => {
             help = "< > pages  OK toggle";
+            // Neither night nor idling brightens a dimmer setting.
+            let at_most = |percent: u8| Label::number(percent.min(brightness).into(), 0).push(b"%");
             [
                 (
                     "NIGHT",
@@ -195,18 +199,20 @@ pub fn draw<D: Target>(
                 ),
                 (
                     "Brightness",
-                    Label::starting(if c.night { b"10%" } else { b"Settings" }),
+                    if c.night {
+                        at_most(10)
+                    } else {
+                        Label::starting(b"Settings")
+                    },
                 ),
                 ("Dim after", units(cfg.dim, b"s")),
                 (
                     "Dim level",
-                    Label::starting(if cfg.dim == 0 {
-                        b"--"
-                    } else if c.night {
-                        b"5%"
+                    if cfg.dim == 0 {
+                        missing()
                     } else {
-                        b"20%"
-                    }),
+                        at_most(if c.night { 5 } else { 20 })
+                    },
                 ),
             ]
         }

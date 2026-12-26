@@ -109,7 +109,7 @@ pub fn draw_settings_for<const LOGS: bool>(
             Item::Brightness => brightness_bars(
                 target,
                 baseline,
-                settings.brightness,
+                settings.brightness_step(),
                 focus == SettingsFocus::Brightness,
             ),
             Item::Rotation => {
@@ -522,24 +522,22 @@ pub fn draw_calibration<D: Target>(
     hint(target, header, hint_text);
 }
 
-/// One bar per brightness level, rising left to right, lit up to `level`;
+/// One bar per brightness level, rising left to right, lit up to `step`;
 /// framed while being changed.
-fn brightness_bars<D: Target>(target: &mut D, baseline: i32, level: u8, editing: bool) {
-    let left = 160;
+fn brightness_bars<D: Target>(target: &mut D, baseline: i32, step: usize, editing: bool) {
+    let left = 159;
     if editing {
-        value_frame(target, left - 6, baseline);
+        value_frame(target, left - 5, baseline);
     }
-    for index in 0..BRIGHTNESS_PERCENT.len() {
-        let height = 2 + 3 * index as u32;
-        let color = if index <= usize::from(level) {
-            YELLOW
-        } else {
-            RULE
-        };
+    let top = BRIGHTNESS_PERCENT.len() - 1;
+    for index in 0..=top {
+        // The tallest just fits inside the frame.
+        let height = (2 + 12 * index / top) as u32;
+        let color = if index <= step { YELLOW } else { RULE };
         fill(
             target,
             Rectangle::new(
-                Point::new(left + 13 * index as i32, baseline + 2 - height as i32),
+                Point::new(left + 12 * index as i32, baseline + 2 - height as i32),
                 Size::new(9, height),
             ),
             color,

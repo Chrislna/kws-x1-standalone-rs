@@ -2,6 +2,16 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Brillo del 5 %
+
+- BRIGHTNESS tiene un sexto nivel, del 5 %, por debajo del 20 %. El brillo que
+  ya tenías guardado no cambia al actualizar.
+- Con ese nivel, ni Dim after ni NIGHT suben el brillo: la pantalla sigue al 5 %.
+- Si vas a volver a una versión anterior, elige antes otro nivel. Las versiones
+  sin este nivel no entienden ese ajuste y usan uno guardado antes.
+
+Comprobado solo en el ordenador, sin probar en un medidor.
+
 ## Sensor más rápido
 
 - El sensor de tensión y corriente da un resultado cada 35 ms, en lugar de
@@ -196,9 +206,9 @@ y se pierden al apagar. No generan escrituras adicionales en flash.
   la medición y el CSV siguen contabilizándose.
 - Power over fija el umbral del porcentaje de tiempo, inicialmente 5 W.
   Al cambiarlo se reinicia únicamente ese porcentaje.
-- Dim after baja el brillo al 20 % tras 120 s. Se puede desactivar o elegir
-  30, 60, 120, 300 o 600 s. Una tecla recupera el brillo y conserva su
-  función habitual. El aviso también recupera el brillo.
+- Dim after baja el brillo al 20 % tras 120 s, salvo si ya está al 5 %. Se
+  puede desactivar o elegir 30, 60, 120, 300 o 600 s. Una tecla recupera el
+  brillo y conserva su función habitual. El aviso también recupera el brillo.
 
 ### STATS y eventos
 

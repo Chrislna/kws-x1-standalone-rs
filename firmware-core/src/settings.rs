@@ -8,10 +8,13 @@ use qc_protocol::detect::Report;
 use qc_protocol::qc2::Failure;
 use single_wire_protocols::scp::Capabilities;
 
-/// Backlight duty levels, percent of the PWM period. The timer needs a
-/// compare inside the period, so the top level stays below 100%. 60% is the
-/// retained, hardware-tested level.
-pub const BRIGHTNESS_PERCENT: [u8; 5] = [20, 40, 60, 80, 95];
+/// Backlight duty levels, percent of the PWM period, by saved value; new values
+/// go last, so older records still decode. The timer needs a compare inside the
+/// period, so the top level stays below 100%. 60% is the retained,
+/// hardware-tested level.
+pub const BRIGHTNESS_PERCENT: [u8; 6] = [20, 40, 60, 80, 95, 5];
+/// The saved values from dimmest to brightest.
+const BRIGHTNESS_ORDER: [u8; BRIGHTNESS_PERCENT.len()] = [5, 0, 1, 2, 3, 4];
 /// Index of the 60% level in [`BRIGHTNESS_PERCENT`].
 const DEFAULT_BRIGHTNESS: u8 = 2;
 
@@ -608,12 +611,20 @@ impl Settings {
 
     /// One level brighter (`brighter`) or dimmer, stopping at either end.
     pub fn step_brightness(&mut self, brighter: bool) {
-        let top = BRIGHTNESS_PERCENT.len() as u8 - 1;
-        self.brightness = if brighter {
-            (self.brightness + 1).min(top)
+        let step = self.brightness_step();
+        self.brightness = BRIGHTNESS_ORDER[if brighter {
+            (step + 1).min(BRIGHTNESS_ORDER.len() - 1)
         } else {
-            self.brightness.saturating_sub(1)
-        };
+            step.saturating_sub(1)
+        }];
+    }
+
+    /// The level's place from the dimmest, which is 0.
+    pub fn brightness_step(&self) -> usize {
+        BRIGHTNESS_ORDER
+            .iter()
+            .position(|value| *value == self.brightness)
+            .unwrap_or(0)
     }
 
     /// The next (`forward`) or previous rotation choice, wrapping.
@@ -792,6 +803,31 @@ mod tests {
         assert_eq!(
             Settings::decode(0x5f00_0042).map(|s| s.scp_findings),
             Some(Some(ScpFindings::Unverified))
+        );
+    }
+
+    // The 5% level came later: it must not move the levels already saved.
+    #[test]
+    fn brightness_steps_in_order_and_keeps_saved_levels() {
+        let saved = |value: u32| Settings::decode(0x5f00_0000 | value);
+        let percents = [0, 1, 2, 3, 4, 5].map(|value| saved(value).unwrap().brightness_percent());
+        assert_eq!(percents, [20, 40, 60, 80, 95, 5]);
+        assert!(saved(6).is_none() && saved(7).is_none());
+
+        let mut settings = Settings::default();
+        let mut walk = |brighter| {
+            core::array::from_fn::<_, 6, _>(|_| {
+                settings.step_brightness(brighter);
+                (settings.brightness_percent(), settings.brightness_step())
+            })
+        };
+        assert_eq!(
+            walk(false),
+            [(40, 2), (20, 1), (5, 0), (5, 0), (5, 0), (5, 0)]
+        );
+        assert_eq!(
+            walk(true),
+            [(20, 1), (40, 2), (60, 3), (80, 4), (95, 5), (95, 5)]
         );
     }
 
