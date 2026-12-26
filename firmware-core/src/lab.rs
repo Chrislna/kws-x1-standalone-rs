@@ -221,6 +221,8 @@ impl Interruption {
 pub struct Session {
     log: [Event; SLOTS],
     extremes: [[Extreme; 2]; 3],
+    /// `extremes` holds a reading.
+    seen: bool,
     pub voltage: VoltageStats,
     interruption: Interruption,
     pub count: u8,
@@ -253,20 +255,42 @@ pub struct Session {
 }
 impl Session {
     pub fn extremes(&self, trace: GraphTrace) -> Option<[Extreme; 2]> {
-        (self.voltage.n > 0).then(|| self.extremes[trace as usize])
+        self.seen.then(|| self.extremes[trace as usize])
+    }
+    /// A reading between two calls of [`Self::sample`]: a short peak or dip counts
+    /// here, before those average it away. Everything timed or compared with a
+    /// threshold keeps to the steadier readings of `sample`.
+    pub fn quick(&mut self, ms: u64, sample: Option<Sample>, dip: bool) {
+        let Some(sample) = sample else { return };
+        self.observe(ms, sample);
+        let before = self.last.map_or(sample.mv, |(_, steady)| steady.mv);
+        self.track_dip(ms, sample.mv, before, dip);
+    }
+    /// One record per dip, moved to its lowest reading so far.
+    fn track_dip(&mut self, ms: u64, mv: u16, before: u16, dip: bool) {
+        if dip && !self.dipping {
+            self.add(ms, Kind::Dip, mv, before);
+        } else if dip
+            && let Some(event) = self.log.iter_mut().find(|e| e.kind == Kind::Dip)
+            && mv < event.value
+        {
+            event.value = mv;
+            event.ms = ms;
+        }
+        self.dipping = dip;
     }
     fn observe(&mut self, ms: u64, sample: Sample) {
         for trace in GraphTrace::ALL {
             let [min, max] = &mut self.extremes[trace as usize];
             let value = trace.value(sample);
-            if self.voltage.n == 0 || value < min.value {
+            if !self.seen || value < min.value {
                 *min = Extreme { ms, value };
             }
-            if self.voltage.n == 0 || value > max.value {
+            if !self.seen || value > max.value {
                 *max = Extreme { ms, value };
             }
         }
-        self.voltage.push(sample.mv);
+        self.seen = true;
     }
     pub fn event(&self, offset: u8) -> Option<Event> {
         (offset < self.count).then(|| self.log[offset as usize])
@@ -329,6 +353,7 @@ impl Session {
             return;
         };
         self.observe(ms, r);
+        self.voltage.push(r.mv);
         if self.started == 0 {
             self.started = ms.max(1);
         }
@@ -368,17 +393,7 @@ impl Session {
         if r.ma >= cutoff && p.ma >= cutoff {
             self.active += dt;
         }
-        // One record per dip, moved to its lowest reading so far.
-        if dip && !self.dipping {
-            self.add(ms, Kind::Dip, r.mv, p.mv);
-        } else if dip
-            && let Some(event) = self.log.iter_mut().find(|e| e.kind == Kind::Dip)
-            && r.mv < event.value
-        {
-            event.value = r.mv;
-            event.ms = ms;
-        }
-        self.dipping = dip;
+        self.track_dip(ms, r.mv, p.mv, dip);
         // A step must persist for 300 ms. Transient dips are recorded separately.
         if r.mv.abs_diff(self.candidate) > 250 {
             self.candidate = r.mv;

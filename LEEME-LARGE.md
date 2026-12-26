@@ -2,6 +2,21 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Sensor más rápido
+
+- El sensor de tensión y corriente da un resultado cada 35 ms, en lugar de
+  cada 141 ms. Según los cálculos, el medidor aprovecha unos 28 por segundo,
+  y unos 21 con la gráfica de 10s en pantalla. Antes eran 7.
+- La gráfica, los picos, DIPS, MIN/MAX, ENERGY y el CSV usan todas esas
+  lecturas. Se ven caídas y picos más breves, y los máximos pueden salir algo
+  más altos que antes con la misma carga.
+- Las cifras de la pantalla, la calibración, STABILITY y el aviso de carga
+  completa usan la media de las cuatro últimas, unas 10 veces por segundo.
+  Así se leen igual de estables que antes.
+- Un transitorio de menos de 35 ms se sigue atenuando.
+
+Comprobado solo en el ordenador, sin probar en un medidor.
+
 ## Revisión de EVENTS y CSV Lite
 
 - El CSV guarda la media de todas las lecturas de cada intervalo de 3 s.
@@ -66,8 +81,8 @@ siguiente página de esta lista.
 3. MIN/MAX. OK alterna potencia, tensión y corriente absoluta. Uptime usa
    segundos desde el encendido y conserva el primer instante de cada extremo.
 
-Las dos páginas estadísticas cuentan cada lectura válida del medidor, con
-la cadencia habitual de unos 100 ms. Para una prueba a tensión estable,
+STABILITY cuenta las lecturas promediadas, unas 10 por segundo. MIN/MAX
+cuenta además cada lectura rápida del sensor. Para una prueba a tensión estable,
 mantén OK en SESSION o ENERGY dentro de STATS tras la negociación. Esto
 reinicia también EVENTS pero conserva la gráfica, los acumulados de la
 pestaña principal ENERGY y el CSV.
@@ -249,6 +264,12 @@ bloquea los disparadores. Usa las pruebas activas solo con la salida libre.
   anuncia una identidad de cable de 5 A manteniendo el contrato de 5 V.
   No mide la capacidad de un cable externo ni aplica una carga de 5 A.
   La oferta puede mostrar perfiles distintos de los del escaneo normal.
+- Si CHARGER muestra `PD RESET FAILED`, el cargador no reinició la tensión y el
+  escaneo o la prueba de 5 A no ha empezado. `NO DROP` indica que no bajó de
+  0,8 V y `NO 5V` que no volvió a 5 V, con la tensión medida. La petición queda
+  guardada. Quita la carga, desenchufa el medidor, espera a que se apague y
+  vuelve a conectarlo al mismo puerto. Continúa solo al encenderse. El detalle
+  sigue en INFO > PD SESSION. Comprobado en el ordenador, no en un medidor.
 - En 5A TEST, la navegación queda limitada a esa pantalla. BACK termina la
   prueba y reinicia al resumen. OK largo inicia un escaneo PD normal y vuelve
   a CHARGER. La prueba nunca se encadena con el siguiente escaneo.

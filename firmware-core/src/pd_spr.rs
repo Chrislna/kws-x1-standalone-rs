@@ -63,8 +63,8 @@ const QUERY_MV: u16 = 5_000;
 const FIVE_VOLTS: Target = fixed(QUERY_MV);
 /// Wait after the 5 V contract a query requested before asking.
 /// Both queries first check VBUS is within 4.75..=5.5 V, from the
-/// meter's sensor, which averages 64 pairs of 1.1 ms bus and shunt
-/// conversions (about 141 ms, `ina226::INIT`). Two such periods (282 ms)
+/// meter's sensor, which averages up to 64 pairs of 1.1 ms bus and shunt
+/// conversions (about 141 ms, `ina226::AVERAGED`). Two such periods (282 ms)
 /// leave only readings taken after PS_RDY; a stale higher one defers the
 /// cable query. Rounded up.
 const FIVE_VOLT_SETTLE: Duration = Duration::from_millis(300);

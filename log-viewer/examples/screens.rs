@@ -1515,6 +1515,29 @@ fn charger_mode<const TEST: bool>(canvas: &mut Canvas) -> Result<()> {
     Ok(())
 }
 
+/// A PD scan whose reset the charger did not follow, still holding its offer.
+#[cfg(feature = "pd-only")]
+fn charger_reset_failed(canvas: &mut Canvas) -> Result<()> {
+    let mut obs = charger_scan(&CHARGER, Some(EPR_28V));
+    obs.phase = Phase::Failed;
+    obs.spr.as_mut().context("no session")?.reset_timeout =
+        Some(fusb302_pd::observation::ResetTimeout::NoDrop { lowest_mv: 5_140 });
+    let rows = pd::scan_restart_lines(&obs, firmware_core::settings::NextBoot::ScanPd)
+        .context("no notice")?;
+    let mut strip = Vec::new();
+    let view = ui::draw_detail_mode(
+        canvas,
+        &tabs(Tab::detail(Detail::Charger), Level::Tabs, false, &mut strip),
+        Detail::Charger,
+        &mut std::iter::once(pd::widen(rows)),
+        0,
+        false,
+        false,
+    );
+    anyhow::ensure!(view.end == 0, "the notice must fit one screen");
+    Ok(())
+}
+
 // A fixture reconstructed from the BPB029 label and screen, not a wire capture.
 fn belkin(canvas: &mut Canvas, top: u16) -> Result<()> {
     let objects = [
@@ -1955,6 +1978,8 @@ fn main() -> Result<()> {
         ("charger_refresh", charger_mode::<false>),
         #[cfg(feature = "pd-only")]
         ("charger_5a", charger_mode::<true>),
+        #[cfg(feature = "pd-only")]
+        ("charger_reset_failed", charger_reset_failed),
         ("belkin_1", belkin_first),
         ("belkin_2", belkin_avs),
         ("charger_battery_screen", charger_battery),
@@ -4089,6 +4114,55 @@ mod tests {
             assert!(rows[5].starts_with(b"ERR:0013"));
             assert!(rows[6].starts_with(b"RESTORE NOT VERIFIED"));
         }
+    }
+
+    // The offer from before the reset used to hide that a scan never started.
+    #[test]
+    fn charger_explains_a_saved_scan_only_after_a_reset_timeout() {
+        use firmware_core::settings::NextBoot;
+        use fusb302_pd::observation::ResetTimeout;
+
+        let mut observation = five_volt_session();
+        observation.phase = Phase::Failed;
+        for next in [NextBoot::Normal, NextBoot::ScanPd, NextBoot::CableTest] {
+            assert!(pd::scan_restart_lines(&observation, next).is_none());
+        }
+        for (timeout, reason) in [
+            (
+                ResetTimeout::NoDrop { lowest_mv: 5_140 },
+                "NO DROP, MIN VBUS 05.14V",
+            ),
+            (
+                ResetTimeout::NoReturn { last_mv: 120 },
+                "NO 5V, LAST VBUS 00.12V",
+            ),
+        ] {
+            observation.spr.as_mut().unwrap().reset_timeout = Some(timeout);
+            // Nothing is saved: a reset outside a scan resumes no scan.
+            assert!(pd::scan_restart_lines(&observation, NextBoot::Normal).is_none());
+            for (next, resume) in [
+                (NextBoot::ScanPd, "PD SCAN ON POWER-UP"),
+                (NextBoot::CableTest, "5A TEST ON POWER-UP"),
+            ] {
+                let rows = pd::scan_restart_lines(&observation, next).unwrap();
+                let shown: Vec<_> = shown_rows(&[rows]).collect();
+                assert_eq!(
+                    shown,
+                    [
+                        "PD RESET FAILED",
+                        reason,
+                        "DISCONNECT ANY LOAD",
+                        "UNPLUG THE METER",
+                        "RECONNECT TO SAME PORT",
+                        resume,
+                    ]
+                );
+                assert!(shown.len() <= usize::from(ui::LIST_ROWS));
+            }
+        }
+        // Without a session of its own the meter has reset nothing.
+        observation.spr = None;
+        assert!(pd::scan_restart_lines(&observation, NextBoot::ScanPd).is_none());
     }
 
     #[test]

@@ -483,3 +483,80 @@ fn night_and_stats_do_not_change_settings_or_fire_commands() {
     assert_eq!(warm(0), 0);
     assert_eq!(warm(0xf800), 0xf800);
 }
+
+/// One meter loop: every fast reading, and the steady one when it is due.
+struct Meter {
+    dips: firmware_core::dips::Detector,
+    steady: firmware_core::steady::Steady,
+    session: Session,
+}
+impl Meter {
+    fn new() -> Self {
+        Self {
+            dips: Default::default(),
+            steady: Default::default(),
+            session: Session::default(),
+        }
+    }
+    /// Readings of `mv` and `ma`, one each 35 ms from `start` until `stop`.
+    fn feed(&mut self, start: u64, stop: u64, reading: impl Fn(u64) -> (u16, u16)) {
+        for t in (start..stop).step_by(35) {
+            let (mv, ma) = reading(t);
+            let sample = |mv: u16, ma: u16| Sample {
+                mv,
+                ma,
+                mw: u32::from(mv) * u32::from(ma) / 1000,
+            };
+            self.dips.sample(t, Some(mv.into()));
+            self.session
+                .quick(t, Some(sample(mv, ma)), self.dips.active());
+            if let Some((mv, ma)) = self.steady.add(t, (Some(mv), Some(ma))) {
+                let number = sample(mv.unwrap(), ma.unwrap());
+                self.session
+                    .sample(t, Some(number), Config::default(), self.dips.active());
+            }
+        }
+    }
+}
+
+// A dip of one fast reading ends before the next steady one, which hides it.
+#[test]
+fn a_single_fast_reading_records_its_dip_and_extremes() {
+    let mut meter = Meter::new();
+    meter.feed(35, 3500, |_| (5000, 500));
+    for lost in [35, 70, 105] {
+        // One reading at each phase of the steady pace.
+        let at = 3500 + lost * 100;
+        meter.feed(at - 35 * 60, at, |_| (5000, 500));
+        meter.feed(at, at + 35, |_| (4000, 2500));
+        meter.feed(at + 35, at + 35 * 60, |_| (5000, 500));
+        let events: Vec<_> = (0..meter.session.count)
+            .filter_map(|i| meter.session.event(i))
+            .filter(|e| e.kind == Kind::Dip)
+            .collect();
+        assert_eq!(events.len() as u32, meter.dips.count);
+        assert_eq!((events[0].ms, events[0].value), (at, 4000));
+        assert_eq!(events[0].before, 5000);
+    }
+    assert_eq!(meter.dips.count, 3);
+    let [min, _] = meter.session.extremes(GraphTrace::Voltage).unwrap();
+    let [_, max] = meter.session.extremes(GraphTrace::Current).unwrap();
+    assert_eq!((min.value, max.value), (4000, 2500));
+}
+
+// An idle phone's short pulses average below the threshold: reading them one by
+// one must not hold back the notice or fill EVENTS with peaks.
+#[test]
+fn short_pulses_do_not_hold_back_the_end_of_charge() {
+    let mut meter = Meter::new();
+    meter.feed(35, 7000, |_| (5000, 500));
+    assert!(meter.session.armed);
+    let before = meter.session.count;
+    // 60 mA in one reading of eight, over 10 mA.
+    meter.feed(7000, 75_000, |t| {
+        (5000, if t / 35 % 8 == 0 { 60 } else { 10 })
+    });
+    assert!(meter.session.done);
+    assert_eq!(meter.session.event(0).unwrap().kind, Kind::Done);
+    assert_eq!(meter.session.count, before + 1);
+}

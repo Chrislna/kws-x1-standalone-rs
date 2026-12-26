@@ -34,6 +34,8 @@ pub mod single_wire;
 pub mod snapshot;
 pub mod spectrum;
 pub mod stack;
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub mod steady;
 pub mod temperature;
 // Compatibility paths for the firmware; implementations live in the shared
 // crate, plus the FUSB302 FIFO and STATUS0 adapters for `pd_rx`/`pd_sniff`.

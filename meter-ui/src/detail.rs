@@ -146,6 +146,8 @@ impl DetailState {
             match (scrolling, self.view.end > 0) {
                 (true, _) if test => "5A  < > scroll  BACK exit",
                 (false, _) if test => "5A  OK scroll  BACK exit",
+                // The reset notice can replace the list while it scrolls.
+                (true, false) if page == Detail::Charger => "OK done",
                 (true, _) => "< > scroll  OK done",
                 (false, true) => match page {
                     Detail::Charger => "OK scroll  hold OK scan",

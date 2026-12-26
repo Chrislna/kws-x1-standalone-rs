@@ -15,6 +15,8 @@ pub const MASK_ENABLE: u8 = 0x06;
 
 /// Configuration bit 14: reserved, 1 at power-on; written unchanged (INA Table 7-2).
 const CONFIG_RESERVED: u16 = 1 << 14;
+/// AVG = 010: 16 averages (INA Table 7-3).
+const AVG_16: u16 = 0b010 << 9;
 /// AVG = 011: 64 averages (INA Table 7-3).
 const AVG_64: u16 = 0b011 << 9;
 /// VBUSCT = 100: 1.1 ms bus voltage conversion (INA Table 7-4).
@@ -32,16 +34,23 @@ const CALIBRATION_VALUE: u16 = 2048;
 
 /// Wait after a line release before relying on a fresh VBUS average, in ms.
 /// Allow the current conversion group to finish and a full one to follow:
-/// two periods of 64 × (1.1 ms bus + 1.1 ms shunt), rounded up.
+/// two periods of 64 × (1.1 ms bus + 1.1 ms shunt), rounded up. More than enough
+/// for [`FAST`] builds.
 pub const DEFAULT_SETTLE_MS: u64 = 300;
 
 /// Continuous shunt and bus conversions of 1.1 ms each, one sample per result.
 const CONFIG_SINGLE: u16 = CONFIG_RESERVED | VBUSCT_1100_US | VSHCT_1100_US | MODE_CONTINUOUS;
+/// INSTRUMENTS takes four times as many readings, for its graphs, peaks and dips;
+/// `firmware_core::steady` averages them again for the numbers.
+pub const FAST: bool = cfg!(all(feature = "instruments", not(feature = "charging-logs")));
 /// The working configuration: each result averages 64 conversions (about
-/// 141 ms). Startup writes it once the panel is up (or, in the log export,
-/// right away), after `INIT`'s single samples gave a first reading in about
-/// 2.2 ms; the result registers keep that reading until the first average.
-pub const AVERAGED: u16 = CONFIG_SINGLE | AVG_64;
+/// 141 ms), or 16 (about 35 ms) in [`FAST`] builds. Startup writes it once the
+/// panel is up (or, in the log export, right away), after `INIT`'s single samples
+/// gave a first reading in about 2.2 ms; the result registers keep that reading
+/// until the first average.
+pub const AVERAGED: u16 = CONFIG_SINGLE | if FAST { AVG_16 } else { AVG_64 };
+/// How often a [`FAST`] build reads: each result once, 16 × 2.2 ms, rounded.
+pub const FAST_PERIOD: embassy_time::Duration = embassy_time::Duration::from_millis(35);
 
 /// Start-up writes, in order: configuration, alert source, then calibration.
 pub const INIT: [(u8, u16); 3] = [

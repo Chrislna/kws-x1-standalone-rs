@@ -105,6 +105,15 @@ fn reading(
     })
 }
 
+/// A reading as the graphs and statistics keep it.
+fn history_sample(reading: ui::Reading) -> power_history::Sample {
+    power_history::Sample {
+        mv: u16::try_from(reading.mv).unwrap_or(u16::MAX),
+        ma: u16::try_from(reading.ma.unsigned_abs()).unwrap_or(u16::MAX),
+        mw: reading.mw(),
+    }
+}
+
 /// How the PD side of the port stands for Quick Charge.
 #[inline(never)]
 fn latest_qc_mode() -> ui::QcMode {
@@ -227,6 +236,8 @@ pub async fn meter_task(
     let mut dips_reset = input.dips_reset;
     let mut graph_reset = input.graph_reset;
     let mut average = Average::default();
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut steady = firmware_core::steady::Steady::default();
     let mut brightness = backlight_compare(input.settings);
     // Reads are paced by an absolute deadline, never by subtracting from an
     // `Instant` (embassy-time panics on underflow, e.g. `Instant::now() - 200ms`
@@ -465,29 +476,44 @@ pub async fn meter_task(
             View::Settings(button_logic::SettingsFocus::Calibrate(_))
         );
         if now >= next_read {
-            next_read = now + METER_READ_PERIOD;
+            next_read = if ina226::FAST {
+                // Keep to the chip's pace: a frame that delays one read must not
+                // delay the next ones too.
+                (next_read + ina226::FAST_PERIOD).max(now + ina226::FAST_PERIOD / 2)
+            } else {
+                now + METER_READ_PERIOD
+            };
             let raw_v = read_meter(ina226::BUS_VOLTAGE).await;
             let raw_i = read_meter(ina226::CURRENT).await;
-            changed |= (reads_current || pd_details || calibrating || view == View::Ripple)
-                && (raw_v != last_raw_v || raw_i != last_raw_i);
-            changed |= pd_details;
-            last_raw_v = raw_v;
-            last_raw_i = raw_i;
-            let sample = reading(raw_v, raw_i, input.settings.calibration);
-            // The calibration steps take the raw readings' average.
-            match (raw_v, raw_i) {
-                (Some(raw_v), Some(raw_i)) if !bus_failed() => average.add(raw_v, raw_i),
-                _ => average.clear(),
-            }
-            METER_MEAN.sender().send(average.mean());
             let read_ms = Instant::now().as_millis();
+            // Every reading, for the graphs, peaks, dips and totals.
+            let sample = reading(raw_v, raw_i, input.settings.calibration);
+            // What is read as a number keeps its pace, and so do the redraws.
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            let shown = steady.add(read_ms, (raw_v, raw_i));
+            #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+            let shown = Some((raw_v, raw_i));
+            let fresh = shown.is_some();
+            if let Some((raw_v, raw_i)) = shown {
+                changed |= (reads_current || pd_details || calibrating || view == View::Ripple)
+                    && (raw_v != last_raw_v || raw_i != last_raw_i);
+                changed |= pd_details;
+                last_raw_v = raw_v;
+                last_raw_i = raw_i;
+                // The calibration steps take the raw readings' average.
+                match (raw_v, raw_i) {
+                    (Some(raw_v), Some(raw_i)) if !bus_failed() => average.add(raw_v, raw_i),
+                    _ => average.clear(),
+                }
+                METER_MEAN.sender().send(average.mean());
+            }
             #[cfg(not(feature = "charging-logs"))]
             {
                 if let Some(r) = sample {
                     dirty |= csv.sample(read_ms, r.mv, r.ma.unsigned_abs()).await;
                 }
                 dips.sample(read_ms, sample.map(|r| r.mv));
-                dirty |= page == Page::Open(button_logic::Open::Dips);
+                dirty |= fresh && page == Page::Open(button_logic::Open::Dips);
             }
             #[cfg(feature = "charging-logs")]
             {
@@ -495,22 +521,24 @@ pub async fn meter_task(
                 journal.sample(read_ms, sample.map(|r| (r.mv, r.ma))).await;
                 dirty |= old != journal.message();
             }
-            let history_sample = sample.map(|reading| power_history::Sample {
-                mv: u16::try_from(reading.mv).unwrap_or(u16::MAX),
-                ma: u16::try_from(reading.ma.unsigned_abs()).unwrap_or(u16::MAX),
-                mw: reading.mw(),
-            });
+            let point = sample.map(history_sample);
+            #[cfg(not(feature = "charging-logs"))]
+            let number =
+                reading(last_raw_v, last_raw_i, input.settings.calibration).map(history_sample);
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             {
                 if session_reset != input.lab.reset {
                     session = Default::default();
                     session_reset = input.lab.reset;
                 }
-                let was = session.done;
-                session.sample(read_ms, history_sample, input.lab.config, dips.active());
-                if was != session.done {
-                    dirty = true;
-                    last_key = Instant::now();
+                session.quick(read_ms, point, dips.active());
+                if fresh {
+                    let was = session.done;
+                    session.sample(read_ms, number, input.lab.config, dips.active());
+                    if was != session.done {
+                        dirty = true;
+                        last_key = Instant::now();
+                    }
                 }
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
@@ -525,22 +553,21 @@ pub async fn meter_task(
                 energy.totals.elapsed_ms = elapsed;
             }
             let automatic = input.graph_window == power_history::GraphWindow::Auto;
-            power_history.sample(read_ms, history_sample);
+            power_history.sample(read_ms, point);
             #[cfg(not(feature = "charging-logs"))]
-            {
+            if fresh {
                 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
                 {
                     let target = session.target(input.lab.event, &power_history);
                     super::EVENT_TARGET.lock(|shared| shared.set(target));
                 }
-                let new_value =
-                    graph_readout.update(read_ms, power_history.live(), input.graph_trace);
+                let new_value = graph_readout.update(read_ms, number, input.graph_trace);
                 dirty |= new_value
                     && !reviewing
                     && matches!(view, View::Graph(_))
                     && !(inspecting && input.cursors.history.is_some());
             }
-            // Refresh fast graphs and their live readings on each meter poll.
+            // Refresh fast graphs and their live readings with the numbers.
             #[cfg(feature = "charging-logs")]
             let live_graph = true;
             #[cfg(not(feature = "charging-logs"))]
@@ -549,7 +576,8 @@ pub async fn meter_task(
             if live_graph {
                 super::AUTO_SECONDS.store(power_history.auto_span().seconds(), Ordering::Relaxed);
             }
-            dirty |= live_graph
+            dirty |= fresh
+                && live_graph
                 && (input.graph_window.fast() || automatic)
                 && matches!(view, View::Graph(_) | View::Stats);
             // The graph's readings count toward the overview's peaks.
@@ -1224,16 +1252,25 @@ fn draw_view(
                     top,
                     scrolling,
                 ),
-                Detail::Charger if cfg!(feature = "pd-only") => ui::draw_detail_mode(
-                    canvas,
-                    header,
-                    detail,
-                    &mut (0..pd::partner_sections(&observation))
-                        .map(|section| pd::partner_lines(&observation, section)),
-                    top,
-                    scrolling,
-                    observation.cable_test,
-                ),
+                Detail::Charger if cfg!(feature = "pd-only") => {
+                    let restart = pd::scan_restart_lines(&observation, input.settings.next_boot)
+                        .map(pd::widen);
+                    let (sections, top) = match restart {
+                        Some(_) => (1, 0),
+                        None => (pd::partner_sections(&observation), top),
+                    };
+                    ui::draw_detail_mode(
+                        canvas,
+                        header,
+                        detail,
+                        &mut (0..sections).map(|section| {
+                            restart.unwrap_or_else(|| pd::partner_lines(&observation, section))
+                        }),
+                        top,
+                        scrolling,
+                        observation.cable_test,
+                    )
+                }
                 Detail::Charger => {
                     // The PD offer, Quick Charge, then the rest of
                     // what the charger said.

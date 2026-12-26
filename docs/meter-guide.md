@@ -507,7 +507,8 @@ The **Energy** screen (tab `ENERGY` in Monitor, after Lines) uses the same
 smoothing, including over the reset sweep. It shows charge in Ah and energy
 in Wh, with three decimals, and
 **TIME** since the last reset (`h:mm:ss`). It counts current magnitude in either direction, sampling
-voltage/current every nominal 100 ms regardless of the shown page. Failed
+voltage/current every nominal 100 ms (35 ms in the `instruments` build)
+regardless of the shown page. Failed
 samples and gaps over one second are not extrapolated. By default, time counts
 while the meter runs, including through missing readings. The Settings `TIMER`
 option can instead count only active time: intervals with readings at both ends
@@ -637,8 +638,8 @@ event. Recovery to 95% ends it. A stable lower plateau can rearm it after
 two seconds. Observed time runs from the first to the last low reading.
 One sample has unknown duration. A gap disarms detection. The counter and
 last event stay in RAM. Hold OK on DIPS to clear them. OK or Back exits.
-PD voltage changes can count as events. The 100 ms meter poll can miss
-brief dips, and power loss clears this information.
+PD voltage changes can count as events. The 100 ms meter poll (35 ms in the
+`instruments` build) can miss brief dips, and power loss clears this information.
 
 #### 5. Ripple
 

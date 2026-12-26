@@ -573,7 +573,7 @@ fn millivolts(mv: u32) -> u16 {
     mv.min(u16::MAX.into()) as u16
 }
 
-/// The meter's own reading, an average over about 141 ms (`ina226::INIT`).
+/// The meter's own reading, an average over up to 141 ms (`ina226::AVERAGED`).
 async fn vbus_mv() -> Option<u32> {
     let mut raw = [0; 2];
     SharedBus

@@ -10,6 +10,7 @@ pub use port::{port_lines, port_sections, widen};
 use firmware_core::pd_cable::CableStatus;
 use firmware_core::pd_sniff::Supply;
 use firmware_core::pd_spr::{Advertised, Supply as SessionSupply};
+use firmware_core::settings::NextBoot;
 
 use crate::line_adc::LineVoltages;
 use crate::ui::{self, Protocol};
@@ -300,6 +301,37 @@ pub fn type_c_current(observation: &Observation, lines: Option<LineVoltages>) ->
         }
     }
     .map(type_c)
+}
+
+/// A PD scan or 5 A test that a reset timeout left saved for the next power-up:
+/// how to go on, in place of the offer kept from before the reset. Six rows, so
+/// it fits the Charger page without scrolling.
+pub fn scan_restart_lines(observation: &Observation, next_boot: NextBoot) -> Option<ui::Lines> {
+    use fusb302_pd::observation::ResetTimeout;
+
+    let timeout = observation.spr.as_ref()?.reset_timeout?;
+    let resume: &[u8] = match next_boot {
+        NextBoot::ScanPd => b"PD SCAN ON POWER-UP",
+        NextBoot::CableTest => b"5A TEST ON POWER-UP",
+        _ => return None,
+    };
+    let mut rows = [[b' '; 24]; 8];
+    put(&mut rows[0], b"PD RESET FAILED");
+    match timeout {
+        ResetTimeout::NoDrop { lowest_mv } => {
+            put(&mut rows[1], b"NO DROP, MIN VBUS --.--V");
+            decimal2(&mut rows[1], 18, lowest_mv);
+        }
+        ResetTimeout::NoReturn { last_mv } => {
+            put(&mut rows[1], b"NO 5V, LAST VBUS --.--V");
+            decimal2(&mut rows[1], 17, last_mv);
+        }
+    }
+    put(&mut rows[2], b"DISCONNECT ANY LOAD");
+    put(&mut rows[3], b"UNPLUG THE METER");
+    put(&mut rows[4], b"RECONNECT TO SAME PORT");
+    put(&mut rows[5], resume);
+    Some(rows)
 }
 
 /// The charger's offer and this meter's preview and contract, for the

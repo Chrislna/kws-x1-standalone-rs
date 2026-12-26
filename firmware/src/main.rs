@@ -681,7 +681,8 @@ const fn line(n: u8) -> hc32f460_hal::intc::Line {
 const PULSE_MS: u64 = 500;
 /// Meter task tick in milliseconds: inputs and the screen are checked this often.
 const METER_TICK_MS: u64 = 10;
-/// INA226 read pace; a deadline, so a slow frame never queues extra reads.
+/// INA226 read pace; a deadline, so a slow frame never queues extra reads. The
+/// meter task of an `ina226::FAST` build has its own.
 const METER_READ_PERIOD: embassy_time::Duration = embassy_time::Duration::from_millis(100);
 /// Line task pace while SCP enters, writes, refreshes or stops. Chosen:
 /// each step may block for one ~30 ms SCP transaction, and this gap lets
