@@ -1164,6 +1164,15 @@ pub struct Input {
 }
 
 impl Input {
+    /// As [`Page::editing`], also for STATS' settings, edited on their own page.
+    pub fn editing(&self) -> bool {
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if self.page == Page::Open(Open::Dips) && self.lab.configuring() {
+            return true;
+        }
+        self.page.editing()
+    }
+
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     fn select_detail(&mut self, detail: bool) {
         if self.graph_window.is_detail() != detail {
@@ -2340,7 +2349,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
             Page::Open(Open::Dips) => {
                 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
                 if !repeat || input.lab.panel == crate::lab::Panel::Events && input.lab.edit != 0 {
-                    input.lab.step(forward, self.event_target);
+                    if input.lab.configuring() {
+                        input.settings.lab.step(input.lab.edit, forward);
+                    } else {
+                        input.lab.step(forward, self.event_target);
+                    }
                 }
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
@@ -2509,12 +2522,12 @@ impl<const LOGS: bool> Navigation<LOGS> {
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Night => {
-                input.lab.night ^= true;
+                input.settings.lab.night ^= true;
                 (page, None)
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Settings => {
-                input.lab.edit = (input.lab.edit + 1) % 6;
+                input.lab.edit = input.settings.lab.after(input.lab.edit);
                 (page, None)
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]

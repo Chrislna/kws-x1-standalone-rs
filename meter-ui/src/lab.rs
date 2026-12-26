@@ -2,6 +2,7 @@
 use super::*;
 use firmware_core::lab::{Controls, Kind, NAMES, Panel, Session};
 use firmware_core::power_history::{Cursors, Frozen, GraphTrace};
+use firmware_core::settings::Settings;
 fn seconds(ms: u64) -> Label {
     Label::starting(b"").fixed_u64(ms / 1000, 0).push(b"s")
 }
@@ -15,17 +16,16 @@ fn units(n: u16, unit: &[u8]) -> Label {
         Label::number(n.into(), 0).push(unit)
     }
 }
-/// `brightness` is the settings' backlight level in percent.
 pub fn draw<D: Target>(
     target: &mut D,
     header: &Header<'_>,
     s: &Session,
     c: Controls,
-    brightness: u8,
+    settings: &Settings,
     available: bool,
 ) {
     draw_header(target, header);
-    let cfg = c.config;
+    let cfg = settings.lab;
     let unit = |v: u64| Label::starting(b"").fixed_u64(v / 3600, 3).push(b"mWh");
     let help;
     let rows = match c.panel {
@@ -186,21 +186,21 @@ pub fn draw<D: Target>(
         }
         Panel::Night => {
             help = "< > pages  OK toggle";
-            // Neither night nor idling brightens a dimmer setting.
-            let at_most = |percent: u8| Label::number(percent.min(brightness).into(), 0).push(b"%");
+            let level =
+                |inactive| Label::number(settings.backlight_percent(inactive).into(), 0).push(b"%");
             [
                 (
                     "NIGHT",
-                    Label::starting(if c.night { b"ON" } else { b"OFF" }),
+                    Label::starting(if cfg.night { b"ON" } else { b"OFF" }),
                 ),
                 (
                     "Palette",
-                    Label::starting(if c.night { b"Warm" } else { b"Normal" }),
+                    Label::starting(if cfg.night { b"Warm" } else { b"Normal" }),
                 ),
                 (
                     "Brightness",
-                    if c.night {
-                        at_most(10)
+                    if cfg.night {
+                        level(0)
                     } else {
                         Label::starting(b"Settings")
                     },
@@ -211,7 +211,7 @@ pub fn draw<D: Target>(
                     if cfg.dim == 0 {
                         missing()
                     } else {
-                        at_most(if c.night { 5 } else { 20 })
+                        level(u64::MAX)
                     },
                 ),
             ]
@@ -227,12 +227,21 @@ pub fn draw<D: Target>(
                 (NAMES[1], units(cfg.delay, b"s")),
                 (NAMES[2], option(cfg.pause)),
                 (NAMES[3], units(cfg.watts, b"W")),
-                (NAMES[4], units(cfg.dim, b"s")),
+                // Two settings share the row, each alone while edited.
+                match c.edit {
+                    6 => (NAMES[5], units(cfg.dim_to, b"%")),
+                    5 => (NAMES[4], units(cfg.dim, b"s")),
+                    _ if cfg.dim == 0 => (NAMES[4], units(0, b"")),
+                    _ => (
+                        NAMES[4],
+                        units(cfg.dim, b"s ").fixed(cfg.dim_to.into(), 0).push(b"%"),
+                    ),
+                },
             ]
         }
     };
     let active = if c.panel == Panel::Settings {
-        c.edit.checked_sub(1).map(usize::from)
+        c.edit.checked_sub(1).map(|row| usize::from(row).min(4))
     } else {
         Some(0)
     };

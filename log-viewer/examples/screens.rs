@@ -810,11 +810,14 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
             Panel::Stability,
             Panel::Night,
             Panel::Events,
+            Panel::Settings,
+            Panel::Settings,
         ][P],
-        night: P == 6,
-        edit: if P == 3 { 3 } else { 0 },
+        edit: [0, 0, 0, 3, 0, 0, 0, 0, 0, 6][P],
         ..Default::default()
     };
+    let mut settings = Settings::default();
+    settings.lab.night = P == 6;
     for t in 0..=2500 {
         let ma = if P == 7 {
             if (2460..2472).contains(&t) { 22 } else { 700 }
@@ -838,7 +841,7 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
                 ma,
                 mw: u32::from(ma) * if t < 900 { 9 } else { 5 },
             }),
-            controls.config,
+            settings.lab,
             false,
         );
     }
@@ -848,7 +851,7 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
         &tabs(Tab::Stats, Level::Page, false, &mut strip),
         &session,
         controls,
-        Settings::default().brightness_percent(),
+        &settings,
         true,
     );
     if P == 6 {
@@ -1949,6 +1952,10 @@ fn main() -> Result<()> {
         #[cfg(feature = "instruments")]
         ("lab_config", lab_page::<3>),
         #[cfg(feature = "instruments")]
+        ("lab_config_all", lab_page::<8>),
+        #[cfg(feature = "instruments")]
+        ("lab_config_dim_to", lab_page::<9>),
+        #[cfg(feature = "instruments")]
         ("analytics_extremes", lab_page::<4>),
         #[cfg(feature = "instruments")]
         ("analytics_stability", lab_page::<5>),
@@ -3036,6 +3043,20 @@ mod tests {
         assert_eq!(rows[5].1, b"SHORTCUTS");
         assert_eq!(rows[5].0, 115);
         assert!(!saved.texts().any(|t| t.text == b"CHARGING LOGS"));
+    }
+
+    #[cfg(feature = "instruments")]
+    #[test]
+    fn stats_settings_share_a_row_for_dimming_and_edit_each_value_alone() {
+        let all = drawn_text(lab_page::<8>, 1 << 2);
+        assert!(
+            all.contains("Dim after") && all.contains("120s 20%"),
+            "{all}"
+        );
+        assert!(!all.contains("Dim to"), "{all}");
+        let level = drawn_text(lab_page::<9>, 1 << 2);
+        assert!(level.contains("Dim to") && level.contains("20%"), "{level}");
+        assert!(!level.contains("120s"), "{level}");
     }
 
     #[test]

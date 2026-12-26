@@ -699,9 +699,11 @@ const STORM_BACKOFF: embassy_time::Duration = embassy_time::Duration::from_secs(
 /// the FUSB302B (DS Table 14) and INA226 accept faster clocks.
 const I2C3_HZ: u32 = 400_000;
 
-/// Backlight compare for a settings level, inside `1..BACKLIGHT_PERIOD`.
-fn backlight_compare(settings: firmware_core::settings::Settings) -> u16 {
-    (u32::from(BACKLIGHT_PERIOD) * u32::from(settings.brightness_percent()) / 100) as u16
+/// Backlight compare for the settings, `inactive` seconds after the last key,
+/// inside `1..BACKLIGHT_PERIOD`.
+fn backlight_compare(settings: firmware_core::settings::Settings, inactive: u64) -> u16 {
+    let percent = settings.backlight_percent(inactive);
+    (u32::from(BACKLIGHT_PERIOD) * u32::from(percent) / 100) as u16
 }
 
 /// PB14 and PB15 pin functions: Func48 I2C3_SDA and Func49 I2C3_SCL in
@@ -987,7 +989,7 @@ async fn main(spawner: Spawner) {
         //   3. Then claim the line, clear pending and enable NVIC (register()).
         // The timer arguments are constants, so this only fails on an edit
         // that breaks them; stop like a failed clock or panel start.
-        let Ok(backlight) = init_backlight(backlight_compare(settings)) else {
+        let Ok(backlight) = init_backlight(backlight_compare(settings, 0)) else {
             loop {
                 core::hint::spin_loop();
             }

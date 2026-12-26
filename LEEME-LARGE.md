@@ -2,6 +2,20 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Ajustes de STATS guardados
+
+- Los ajustes de STATS (End below, Low for, Pause timer, Power over y Dim after)
+  y NIGHT se conservan al apagar y también cuando un escaneo PD reinicia el
+  medidor. Al instalar esta versión empiezan con los valores de siempre.
+- Se guardan al cerrar la edición, con BACK o con OK tras la última fila. NIGHT
+  se guarda en cuanto lo cambias. Solo se escribe en flash si algo cambia.
+- Dim after tiene un segundo valor, Dim to: el brillo al que baja la pantalla,
+  20, 10 o 5 %.
+- Los eventos, los extremos y las medias de la sesión siguen solo en RAM.
+- Una versión anterior ignora estos ajustes y conserva todos los demás.
+
+Funciona en un medidor real.
+
 ## Brillo del 5 %
 
 - BRIGHTNESS tiene un sexto nivel, del 5 %, por debajo del 20 %. El brillo que
@@ -85,7 +99,7 @@ siguiente página de esta lista.
 1. NIGHT. OK activa o desactiva colores cálidos y brillo del 10 %. Si
    Dim after está activado, al cumplirse el plazo se reduce al 5 %.
    Al salir del modo nocturno vuelve el brillo configurado. NIGHT se
-   desactiva al apagar. El tono se aplica a todas las páginas normales.
+   conserva al apagar. El tono se aplica a todas las páginas normales.
 2. STABILITY. Media de tensión, desviación estándar de población en mV,
    coeficiente de variación en porcentaje y diferencia entre máximo y
    mínimo. Incluye los cambios de tensión negociados durante la sesión.
@@ -195,10 +209,10 @@ En OFF/PASS y con una carga normal, comprueba los siguientes pasos.
    segundos. Si el consumo se recupera hasta el umbral de rearme durante
    5 s, se retira el aviso y aparece RESUME en el registro.
 
-Para cambiar los ajustes, entra en STATS, pulsa OK y luego izquierda.
-Pulsa OK para editar y avanzar de fila, usa las flechas para cambiar el
-valor y BACK para salir de la edición. Los cambios se aplican al momento
-y se pierden al apagar. No generan escrituras adicionales en flash.
+Para cambiar los ajustes, entra en STATS, pulsa OK y luego derecha cuatro
+veces. Pulsa OK para editar y avanzar de fila, usa las flechas para cambiar
+el valor y BACK para salir de la edición. Los cambios se aplican al momento
+y se guardan en flash al salir de la edición.
 
 - End below admite OFF y 10, 20, 30, 50, 100 o 200 mA. El margen para
   armar o reanudar es el mayor entre 10 mA y el 25 % entero del umbral.
@@ -209,9 +223,11 @@ y se pierden al apagar. No generan escrituras adicionales en flash.
   la medición y el CSV siguen contabilizándose.
 - Power over fija el umbral del porcentaje de tiempo, inicialmente 5 W.
   Al cambiarlo se reinicia únicamente ese porcentaje.
-- Dim after baja el brillo al 20 % tras 120 s, salvo si ya está al 5 %. Se
-  puede desactivar o elegir 30, 60, 120, 300 o 600 s. Una tecla recupera el
-  brillo y conserva su función habitual. El aviso también recupera el brillo.
+- Dim after baja el brillo al 20 % tras 120 s. Se puede desactivar o elegir
+  30, 60, 120, 300 o 600 s. Con un OK más, la misma fila pasa a Dim to y
+  permite bajar al 20, 10 o 5 %. Si el brillo ya es menor, no cambia. Una
+  tecla recupera el brillo y conserva su función habitual. El aviso también
+  recupera el brillo.
 
 ### STATS y eventos
 

@@ -525,6 +525,9 @@ pub struct Settings {
     /// Kept in records of its own beside the settings word
     /// ([`Calibration::records`]); [`Self::encode`] leaves it out.
     pub calibration: Calibration,
+    /// STATS' settings, in a record of their own ([`crate::lab::Config::record`]).
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub lab: crate::lab::Config,
 }
 
 impl Default for Settings {
@@ -543,6 +546,8 @@ impl Default for Settings {
             resume: None,
             log_enabled: false,
             calibration: Calibration::default(),
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            lab: Default::default(),
         }
     }
 }
@@ -665,6 +670,17 @@ impl Settings {
         BRIGHTNESS_PERCENT[usize::from(self.brightness) % BRIGHTNESS_PERCENT.len()]
     }
 
+    /// The backlight to show in percent, `inactive` seconds after the last key.
+    pub fn backlight_percent(&self, inactive: u64) -> u8 {
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        return self.lab.backlight(self.brightness_percent(), inactive);
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        {
+            let _ = inactive;
+            self.brightness_percent()
+        }
+    }
+
     /// Pack into one word: tag in bits 31..24, Quick Charge findings in
     /// 23..19, the next boot in 18..16, the resume screen in 15..10, rotation
     /// in 9..8, SCP findings in 7..6, energy memory in 5..3, brightness in 2..0.
@@ -727,6 +743,8 @@ impl Settings {
             resume,
             log_enabled: word >> 24 == LOG_ENABLED_TAG,
             calibration: Calibration::default(),
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            lab: Default::default(),
         })
     }
 }

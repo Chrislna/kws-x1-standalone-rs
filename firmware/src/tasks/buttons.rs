@@ -249,7 +249,7 @@ pub async fn button_task(
         // shortcut saves its own switch even while another value is being edited.
         let restart = command == Some(firmware_core::buttons::PdCommand::Restart);
         restart_pending |= restart;
-        let save_settings = !input.page.editing() || restart_pending;
+        let save_settings = !input.editing() || restart_pending;
         if save_settings || log_changed {
             let settings = if save_settings {
                 input.settings

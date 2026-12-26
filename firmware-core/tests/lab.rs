@@ -231,13 +231,95 @@ fn single_shot_requires_real_edge_and_reference() {
 #[test]
 fn dim_can_be_disabled_and_recovers_on_a_key() {
     let c = Config::default();
-    assert_eq!(c.brightness(4, 119), 4);
-    assert_eq!(c.brightness(4, 120), 0);
-    assert_eq!(c.brightness(4, 0), 4);
-    assert_eq!(Config { dim: 0, ..c }.brightness(4, 1200), 4);
-    // 5%, saved as 5, is already dimmer than the idle 20%, saved as 0.
-    assert_eq!(c.brightness(5, 119), 5);
-    assert_eq!(c.brightness(5, 1200), 5);
+    assert_eq!(c.backlight(95, 119), 95);
+    assert_eq!(c.backlight(95, 120), 20);
+    assert_eq!(c.backlight(95, 0), 95);
+    assert_eq!(Config { dim: 0, ..c }.backlight(95, 1200), 95);
+    assert_eq!(Config { dim_to: 5, ..c }.backlight(95, 120), 5);
+    let night = Config { night: true, ..c };
+    assert_eq!((night.backlight(95, 0), night.backlight(95, 120)), (10, 5));
+    assert_eq!(Config { dim: 0, ..night }.backlight(95, 1200), 10);
+    // Neither brightens a screen set to 5%.
+    for c in [c, night] {
+        assert_eq!((c.backlight(5, 0), c.backlight(5, 1200)), (5, 5));
+    }
+}
+#[test]
+fn stats_settings_record_round_trips_and_rejects_other_words() {
+    let mut c = Config::default();
+    assert_eq!(Config::read(c.record()), Some(c));
+    // Every value of every row, from a different start each time.
+    for edit in 1..=6 {
+        for _ in 0..9 {
+            c.step(edit, true);
+            c.night = !c.night;
+            assert_eq!(Config::read(c.record()), Some(c));
+            assert_eq!(Settings::decode(c.record()), None);
+        }
+    }
+    let tag = Config::default().record() & 0xff00_0000;
+    // A position past each list's end, an unused bit, and other records.
+    for bad in [7, 5 << 3, 9 << 6, 6 << 10, 3 << 13, 1 << 18, 1 << 23] {
+        assert_eq!(Config::read(tag | bad), None, "{bad:#x}");
+    }
+    use firmware_core::settings::{AfcFindings, FcpFindings, TimerMode};
+    for other in [
+        0,
+        u32::MAX,
+        Settings::default().encode(),
+        TimerMode::record(TimerMode::Active),
+        FcpFindings::record(None),
+        AfcFindings::record(None),
+    ] {
+        assert_eq!(Config::read(other), None);
+        assert!(!firmware_core::calibration::Found::default().read(tag | other >> 8));
+    }
+}
+#[test]
+fn stats_settings_are_saved_once_their_editor_closes() {
+    let mut n = Navigation::<false>::for_build(Page::Tabs(Tab::Stats), Settings::default());
+    let mut press = |key| {
+        let mut v = Input::default();
+        for b in [key, 0] {
+            for _ in 0..DEFAULT_THRESHOLD {
+                v = n.update(b).0;
+            }
+        }
+        v
+    };
+    press(OK);
+    for _ in 0..4 {
+        assert!(!press(RIGHT).editing());
+    }
+    let mut v = press(OK);
+    assert_eq!((v.lab.panel, v.lab.edit), (Panel::Settings, 1));
+    v = press(RIGHT);
+    assert!(v.editing());
+    assert_eq!(v.settings.lab.end, 50);
+    for _ in 0..5 {
+        v = press(OK);
+    }
+    assert_eq!((v.lab.edit, v.editing()), (6, true));
+    assert_eq!(press(LEFT).settings.lab.dim_to, 5);
+    v = press(OK);
+    assert_eq!((v.lab.edit, v.editing()), (0, false));
+    // The level is skipped while dimming is off.
+    for _ in 0..5 {
+        v = press(OK);
+    }
+    assert_eq!(v.lab.edit, 5);
+    for _ in 0..3 {
+        v = press(LEFT);
+    }
+    assert_eq!(v.settings.lab.dim, 0);
+    assert_eq!(press(OK).lab.edit, 0);
+    // BACK closes the editor too, and keeps the value.
+    press(OK);
+    v = press(BACK);
+    assert_eq!(
+        (v.lab.edit, v.editing(), v.settings.lab.end),
+        (0, false, 50)
+    );
 }
 #[test]
 fn events_jump_freezes_auto_and_sends_no_pd_request() {
@@ -457,7 +539,7 @@ fn interval_weights_partial_blocks_and_seconds_at_both_auto_seams() {
 }
 
 #[test]
-fn night_and_stats_do_not_change_settings_or_fire_commands() {
+fn night_changes_only_its_own_setting_and_stats_fire_no_commands() {
     let mut n = Navigation::<false>::for_build(Page::Tabs(Tab::Stats), Settings::default());
     let mut press = |key| {
         let mut v = Input::default();
@@ -472,19 +554,18 @@ fn night_and_stats_do_not_change_settings_or_fire_commands() {
     };
     assert_eq!(press(OK).lab.panel, Panel::Dips);
     assert_eq!(press(LEFT).lab.panel, Panel::Night);
-    assert!(press(OK).lab.night);
+    let v = press(OK);
+    // Kept at once: there is no editor to close.
+    assert!(v.settings.lab.night && !v.editing());
     assert_eq!(press(LEFT).lab.panel, Panel::Stability);
     assert_eq!(press(LEFT).lab.panel, Panel::Extremes);
     assert_eq!(press(OK).lab.quantity, GraphTrace::Voltage);
     assert_eq!(press(OK).lab.quantity, GraphTrace::Current);
     assert_eq!(press(OK).lab.quantity, GraphTrace::Power);
     let v = press(BACK);
-    assert!(v.lab.night);
-    assert_eq!(v.settings, Settings::default());
-    assert_eq!(night_pwm(500, 300, true), 25);
-    assert_eq!(night_pwm(500, 300, false), 50);
-    // Night never brightens a screen set to 5%.
-    assert_eq!(night_pwm(500, 25, false), 25);
+    let mut expected = Settings::default();
+    expected.lab.night = true;
+    assert_eq!(v.settings, expected);
     assert_eq!(warm(0), 0);
     assert_eq!(warm(0xf800), 0xf800);
 }

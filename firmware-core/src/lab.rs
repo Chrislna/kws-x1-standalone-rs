@@ -1,25 +1,38 @@
-//! Volatile instruments. No new flash records or control over the USB output.
+//! Volatile instruments, without control over the USB output. Only their
+//! settings ([`Config`]) are kept in flash.
 use crate::power_history::{GraphTrace, GraphWindow, History, Sample};
-use crate::settings::BRIGHTNESS_PERCENT;
 pub const SLOTS: usize = 16;
-pub const NAMES: [&str; 5] = [
+/// The rows of the settings page; the last two share one.
+pub const NAMES: [&str; 6] = [
     "End below",
     "Low for",
     "Pause timer",
     "Power over",
     "Dim after",
+    "Dim to",
 ];
+// [`Config::record`] saves positions in these lists: only ever add at the end.
 pub const LIMITS: [u16; 7] = [0, 10, 20, 30, 50, 100, 200];
 pub const DELAYS: [u16; 5] = [15, 30, 60, 120, 300];
 pub const POWER: [u16; 9] = [1, 2, 5, 10, 15, 20, 30, 45, 65];
 pub const DIM: [u16; 6] = [0, 30, 60, 120, 300, 600];
+pub const DIM_TO: [u16; 3] = [20, 10, 5];
+/// Night mode's backlight in percent, and once idle.
+const NIGHT_PERCENT: u16 = 10;
+const NIGHT_IDLE_PERCENT: u16 = 5;
+/// What STATS keeps across power cycles, in a flash record of its own beside the
+/// settings word; builds without these pages ignore it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     pub end: u16,
     pub delay: u16,
     pub pause: bool,
     pub watts: u16,
+    /// Seconds without a key until the backlight dims, 0 for never.
     pub dim: u16,
+    /// The backlight to dim to, in percent.
+    pub dim_to: u16,
+    pub night: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -29,7 +42,87 @@ impl Default for Config {
             pause: false,
             watts: 5,
             dim: 120,
+            dim_to: 20,
+            night: false,
         }
+    }
+}
+/// Settings record: this tag in the top byte, then the fields from the shifts
+/// below up. The bits in between stay zero.
+const RECORD_TAG: u32 = 0x4c;
+const DELAY_SHIFT: u32 = 3;
+const WATTS_SHIFT: u32 = 6;
+const DIM_SHIFT: u32 = 10;
+const DIM_TO_SHIFT: u32 = 13;
+const PAUSE_SHIFT: u32 = 16;
+const NIGHT_SHIFT: u32 = 17;
+const UNUSED_SHIFT: u32 = 18;
+impl Config {
+    /// The flash record keeping these settings.
+    pub fn record(self) -> u32 {
+        let at =
+            |list: &[u16], value| list.iter().position(|v| *v == value).unwrap_or_default() as u32;
+        RECORD_TAG << 24
+            | at(&LIMITS, self.end)
+            | at(&DELAYS, self.delay) << DELAY_SHIFT
+            | at(&POWER, self.watts) << WATTS_SHIFT
+            | at(&DIM, self.dim) << DIM_SHIFT
+            | at(&DIM_TO, self.dim_to) << DIM_TO_SHIFT
+            | u32::from(self.pause) << PAUSE_SHIFT
+            | u32::from(self.night) << NIGHT_SHIFT
+    }
+    /// Unpack [`Self::record`]: `None` unless `word` is one.
+    pub fn read(word: u32) -> Option<Self> {
+        if word >> UNUSED_SHIFT != RECORD_TAG << (24 - UNUSED_SHIFT) {
+            return None;
+        }
+        // Each field ends where the next one starts.
+        let at = |list: &[u16], from: u32, to: u32| {
+            list.get((word >> from & ((1 << (to - from)) - 1)) as usize)
+                .copied()
+        };
+        Some(Self {
+            end: at(&LIMITS, 0, DELAY_SHIFT)?,
+            delay: at(&DELAYS, DELAY_SHIFT, WATTS_SHIFT)?,
+            watts: at(&POWER, WATTS_SHIFT, DIM_SHIFT)?,
+            dim: at(&DIM, DIM_SHIFT, DIM_TO_SHIFT)?,
+            dim_to: at(&DIM_TO, DIM_TO_SHIFT, PAUSE_SHIFT)?,
+            pause: word >> PAUSE_SHIFT & 1 != 0,
+            night: word >> NIGHT_SHIFT & 1 != 0,
+        })
+    }
+    /// Change the setting at row `edit`, counted from 1.
+    pub fn step(&mut self, edit: u8, right: bool) {
+        match edit {
+            1 => self.end = cycle(&LIMITS, self.end, right),
+            2 => self.delay = cycle(&DELAYS, self.delay, right),
+            3 => self.pause = !self.pause,
+            4 => self.watts = cycle(&POWER, self.watts, right),
+            5 => self.dim = cycle(&DIM, self.dim, right),
+            6 => self.dim_to = cycle(&DIM_TO, self.dim_to, right),
+            _ => {}
+        }
+    }
+    /// What OK edits after row `edit`, 0 for none: the level to dim to only
+    /// matters while dimming is on.
+    pub fn after(self, edit: u8) -> u8 {
+        if edit >= 6 || edit == 5 && self.dim == 0 {
+            0
+        } else {
+            edit + 1
+        }
+    }
+    /// The backlight in percent, `inactive` seconds after the last key, for a
+    /// screen set to `percent`. Neither night mode nor dimming brightens it.
+    pub fn backlight(self, percent: u8, inactive: u64) -> u8 {
+        let idle = self.dim != 0 && inactive >= u64::from(self.dim);
+        let limit = match (self.night, idle) {
+            (true, true) => NIGHT_IDLE_PERCENT,
+            (true, false) => NIGHT_PERCENT,
+            (false, true) => self.dim_to,
+            (false, false) => return percent,
+        };
+        percent.min(limit as u8)
     }
 }
 pub fn cycle<T: Eq + Copy>(items: &[T], value: T, right: bool) -> T {
@@ -50,9 +143,7 @@ pub enum Panel {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
-    pub config: Config,
     pub panel: Panel,
-    pub night: bool,
     pub quantity: GraphTrace,
     pub edit: u8,
     /// Number of the selected event; 0 follows the newest.
@@ -105,17 +196,11 @@ impl Controls {
                 from.saturating_sub(1)
             }
             .clamp(oldest, events.newest);
-        } else {
-            let c = &mut self.config;
-            match self.edit {
-                1 => c.end = cycle(&LIMITS, c.end, right),
-                2 => c.delay = cycle(&DELAYS, c.delay, right),
-                3 => c.pause = !c.pause,
-                4 => c.watts = cycle(&POWER, c.watts, right),
-                5 => c.dim = cycle(&DIM, c.dim, right),
-                _ => {}
-            }
         }
+    }
+    /// [`Config`] is being edited, by [`Config::step`].
+    pub fn configuring(&self) -> bool {
+        self.panel == Panel::Settings && self.edit != 0
     }
 }
 
@@ -489,29 +574,7 @@ impl Session {
     }
 }
 
-impl Config {
-    /// The saved brightness value to show: 20% once idle, unless `normal` is
-    /// dimmer already.
-    pub fn brightness(self, normal: u8, inactive: u64) -> u8 {
-        const IDLE: u8 = 0;
-        let percent = |value: u8| BRIGHTNESS_PERCENT.get(usize::from(value));
-        if self.dim != 0 && inactive >= u64::from(self.dim) && percent(normal) > percent(IDLE) {
-            IDLE
-        } else {
-            normal
-        }
-    }
-}
-
-/// Night mode only changes the final frame and PWM, never stored settings.
-/// Preserve red and green distinctions while attenuating blue.
+/// Night mode only changes the final frame and the backlight. Preserve red and green distinctions while attenuating blue.
 pub fn warm(rgb: u16) -> u16 {
     (rgb & 0xf800) | ((((rgb >> 5) & 63) * 3 / 4) << 5) | ((rgb & 31) / 3)
-}
-
-/// 10% of `period`, 5% once idle; never brighter than `day`, the compare that
-/// the settings alone give.
-pub fn night_pwm(period: u16, day: u16, idle: bool) -> u16 {
-    let night = (u32::from(period) * if idle { 5 } else { 10 } / 100).max(1) as u16;
-    night.min(day)
 }
