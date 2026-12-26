@@ -113,6 +113,34 @@ fn snapshot_chord_counts_once_and_consumes_its_buttons() {
 }
 
 #[test]
+fn lite_sets_the_csv_interval_from_its_own_row() {
+    use firmware_core::settings::CsvInterval;
+    let row = Page::Settings(SettingsFocus::Row(Item::TimerMode));
+    let mut nav = Navigation::<false>::for_build(row, Settings::default());
+    let mut press = |key| {
+        for raw in [key, 0] {
+            for _ in 0..DEFAULT_THRESHOLD {
+                assert!(nav.update(raw).1.is_none());
+            }
+        }
+        nav.update(0).0
+    };
+    let row = Page::Settings(SettingsFocus::Row(Item::CsvInterval));
+    assert_eq!(press(RIGHT).page, row);
+    assert!(press(OK).editing());
+    assert_eq!(press(RIGHT).settings.csv_interval, CsvInterval::Seconds10);
+    let input = press(OK);
+    assert_eq!((input.page, input.editing()), (row, false));
+    let expected = Settings {
+        csv_interval: CsvInterval::Seconds10,
+        ..Settings::default()
+    };
+    assert_eq!(input.settings, expected);
+    // The full build records its own logs instead.
+    assert!(!Item::rows(true).contains(&Item::CsvInterval));
+}
+
+#[test]
 fn lite_wraps_after_shortcuts_and_ignores_saved_log_focus() {
     let row = |item| Page::Settings(SettingsFocus::Row(item));
     for page in [

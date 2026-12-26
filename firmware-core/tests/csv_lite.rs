@@ -2,8 +2,8 @@
 use firmware_core::{
     buttons::{BACK, LEFT, LOG_CHORD, Navigation, OK, Page, RIGHT, SNAPSHOT_CHORD},
     charging_log::{self, SECTOR, SECTORS},
-    csv_lite::{BLOCK_BYTES, BLOCKS, Confirm, Disk, Recorder, Sectors, Status, owned},
-    settings::Settings,
+    csv_lite::{BLOCK_BYTES, BLOCKS, CAPACITY, Confirm, Disk, Recorder, Sectors, Status, owned},
+    settings::{CsvInterval, Settings},
 };
 
 use firmware_core::power_history::GraphTrace;
@@ -72,18 +72,18 @@ fn excel_csv_has_real_time_and_matches_display_power() {
     let mut f = [[255; SECTOR]; SECTORS];
     let mut r = Recorder::default();
     assert!(Disk::new(slices(&f)).empty());
-    r.toggle(555, slices(&f));
+    r.toggle(555, CsvInterval::default(), slices(&f));
     sample(&mut r, &mut f, 600, 5096, 22);
     sample(&mut r, &mut f, 3554, 5002, 2);
     sample(&mut r, &mut f, 3620, 4998, 0);
     sample(&mut r, &mut f, 9750, 20000, 3250);
-    r.toggle(9900, slices(&f));
+    r.toggle(9900, CsvInterval::default(), slices(&f));
     assert!(r.status == Status::Saved);
     sample(&mut r, &mut f, 15000, 1, 1);
     let content = csv(&f);
     assert_eq!(
         content,
-        "Tiempo_s;Voltaje_V;Corriente_A;Potencia_W\r\n00000;05,096;00,022;0000,112\r\n00003;05,000;00,001;0000,005\r\n00009;20,000;03,250;0065,000\r\n"
+        "Tiempo_s;Voltaje_V;Corriente_A;Potencia_W\r\n000000;05,096;00,022;0000,112\r\n000003;05,000;00,001;0000,005\r\n000009;20,000;03,250;0065,000\r\n"
     );
     let saved = Disk::new(slices(&f));
     assert_eq!(
@@ -99,7 +99,7 @@ fn excel_csv_has_real_time_and_matches_display_power() {
         [(0, 112), (3, 5), (9, 65000)]
     );
     let mut reboot = Recorder::default();
-    reboot.toggle(0, slices(&f));
+    reboot.toggle(0, CsvInterval::default(), slices(&f));
     assert!(reboot.status == Status::Saved);
     sample(&mut reboot, &mut f, 9000, 5, 5);
     assert_eq!(content, csv(&f));
@@ -109,7 +109,7 @@ fn excel_csv_has_real_time_and_matches_display_power() {
 fn rows_average_every_reading_since_the_last_row() {
     let mut f = [[255; SECTOR]; SECTORS];
     let mut r = Recorder::default();
-    r.toggle(0, slices(&f));
+    r.toggle(0, CsvInterval::default(), slices(&f));
     // 0.4 s of every second at 2 A. A single reading per row would save
     // either 2 A or nothing.
     for ms in (0..=9000).step_by(100) {
@@ -129,7 +129,7 @@ fn an_outage_marks_the_recording_and_never_mixes_both_sides() {
     let mut f = [[255; SECTOR]; SECTORS];
     let mut r = Recorder::default();
     assert!(!r.stalled(60_000));
-    r.toggle(1000, slices(&f));
+    r.toggle(1000, CsvInterval::default(), slices(&f));
     assert!(!r.stalled(2000));
     assert!(r.stalled(2001));
     for ms in (1000..=5000).step_by(100) {
@@ -147,7 +147,7 @@ fn an_outage_marks_the_recording_and_never_mixes_both_sides() {
         disk.curve(GraphTrace::Voltage).collect::<Vec<_>>(),
         [(0, 9000), (3, 9000), (11, 5000), (12, 5000)]
     );
-    r.toggle(13_100, slices(&f));
+    r.toggle(13_100, CsvInterval::default(), slices(&f));
     assert!(r.status == Status::Saved && !r.stalled(60_000));
 }
 
@@ -155,7 +155,7 @@ fn an_outage_marks_the_recording_and_never_mixes_both_sides() {
 fn fills_all_sectors_without_wrap_and_reads_straddling_rows() {
     let mut f = [[255; SECTOR]; SECTORS];
     let mut r = Recorder::default();
-    r.toggle(0, slices(&f));
+    r.toggle(0, CsvInterval::default(), slices(&f));
     for n in 0..=5115 {
         sample(&mut r, &mut f, n * 3000, 5000, n as u32);
     }
@@ -165,14 +165,14 @@ fn fills_all_sectors_without_wrap_and_reads_straddling_rows() {
     let disk = Disk::new(slices(&f));
     assert!(
         disk.curve(GraphTrace::Power)
-            .eq((0..5115_u16).map(|i| (i * 3, u32::from(i) * 5)))
+            .eq((0..5115_u16).map(|i| (u32::from(i) * 3, u32::from(i) * 5)))
     );
     for (n, row) in s.lines().skip(1).enumerate() {
         let w = n * 5;
         assert_eq!(
             row,
             format!(
-                "{:05};05,000;{:02},{:03};{:04},{:03}",
+                "{:06};05,000;{:02},{:03};{:04},{:03}",
                 n * 3,
                 n / 1000,
                 n % 1000,
@@ -184,11 +184,95 @@ fn fills_all_sectors_without_wrap_and_reads_straddling_rows() {
 }
 
 #[test]
+fn every_interval_fills_its_rows_and_keeps_true_times() {
+    for every in CsvInterval::ALL {
+        let mut f = [[255; SECTOR]; SECTORS];
+        let mut r = Recorder::default();
+        r.toggle(700, every, slices(&f));
+        let seconds = u64::from(every.seconds());
+        for n in 0..CAPACITY as u64 {
+            assert!(r.status == Status::Recording);
+            // Not due yet: joins the average only.
+            sample(&mut r, &mut f, 700 + n * seconds * 1000 + 10, 5000, 100);
+            sample(&mut r, &mut f, 700 + n * seconds * 1000 + 60, 5000, 100);
+        }
+        assert!(r.status == Status::Full && r.every == every);
+        let disk = Disk::new(slices(&f));
+        assert_eq!(disk.every, every);
+        // At 30 s, 42 h: past the 18 h that 16 bits of seconds hold.
+        assert!(
+            disk.curve(GraphTrace::Current)
+                .eq((0..CAPACITY as u32).map(|n| (n * seconds as u32, 100)))
+        );
+        let last = format!("{:06};", (CAPACITY as u64 - 1) * seconds);
+        assert!(csv(&f).lines().last().unwrap().starts_with(&last));
+    }
+}
+
+#[test]
+fn a_new_interval_waits_for_the_next_recording() {
+    let mut f = [[255; SECTOR]; SECTORS];
+    let mut r = Recorder::default();
+    r.toggle(0, CsvInterval::Seconds10, slices(&f));
+    for ms in (0..=40_000).step_by(100) {
+        // Too long an outage for one row, and rows late for theirs.
+        if !(12_000..=33_000).contains(&ms) {
+            sample(&mut r, &mut f, ms, 5000, 100);
+        }
+    }
+    let times: Vec<_> = Disk::new(slices(&f))
+        .curve(GraphTrace::Current)
+        .map(|(time, _)| time)
+        .collect();
+    assert_eq!(times, [0, 10, 33, 40]);
+    // The second press only stops, whatever the setting says by then.
+    r.toggle(41_000, CsvInterval::Second1, slices(&f));
+    assert!(r.status == Status::Saved && r.every == CsvInterval::Seconds10);
+}
+
+#[test]
+fn a_recording_ends_before_its_times_become_ambiguous() {
+    const H: u64 = 3_600_000;
+    // 18 h 12 min 15 s without a reading: the saved seconds cannot tell more.
+    for (gap, status) in [(65_535_000, Status::Recording), (65_536_000, Status::Full)] {
+        let mut f = [[255; SECTOR]; SECTORS];
+        let mut r = Recorder::default();
+        r.toggle(0, CsvInterval::Seconds30, slices(&f));
+        sample(&mut r, &mut f, 0, 5000, 1);
+        sample(&mut r, &mut f, 30_000, 5000, 2);
+        sample(&mut r, &mut f, 30_000 + gap, 5000, 3);
+        assert!(r.status == status);
+        let kept = Disk::new(slices(&f)).curve(GraphTrace::Current).last();
+        assert_eq!(
+            kept,
+            Some(if status == Status::Full {
+                (30, 2)
+            } else {
+                (65_565, 3)
+            })
+        );
+    }
+    // Outages stretch the time without filling the rows: 72 h at most.
+    let mut f = [[255; SECTOR]; SECTORS];
+    let mut r = Recorder::default();
+    r.toggle(0, CsvInterval::Seconds30, slices(&f));
+    for n in 0..=9 {
+        sample(&mut r, &mut f, n * 10 * H, 5000, n as u32);
+    }
+    assert!(r.status == Status::Full);
+    let disk = Disk::new(slices(&f));
+    assert!(
+        disk.curve(GraphTrace::Current)
+            .eq((0..=7).map(|n| (n * 36_000, n)))
+    );
+}
+
+#[test]
 fn interrupted_writes_keep_prior_rows_and_do_not_create_phantom_samples() {
     for cut in 0..8 {
         let mut f = [[255; SECTOR]; SECTORS];
         let mut r = Recorder::default();
-        r.toggle(0, slices(&f));
+        r.toggle(0, CsvInterval::default(), slices(&f));
         sample(&mut r, &mut f, 0, 5000, 2000);
         r.sample(3000, 9000, 1500, |i, p, w| {
             write(&mut f, i, p, w);
@@ -199,7 +283,7 @@ fn interrupted_writes_keep_prior_rows_and_do_not_create_phantom_samples() {
         assert_eq!(csv(&f).lines().count(), 2);
         let disk = Disk::new(slices(&f));
         assert!(disk.curve(GraphTrace::Power).eq([(0, 10000)]));
-        r.toggle(5000, slices(&f));
+        r.toggle(5000, CsvInterval::default(), slices(&f));
         assert!(r.status == Status::Saved);
     }
 }
@@ -214,7 +298,7 @@ fn skips_full_logger_unknown_and_torn_headers() {
     f[2][..4].copy_from_slice(b"XCV1");
     let old = f;
     let mut r = Recorder::default();
-    r.toggle(0, slices(&f));
+    r.toggle(0, CsvInterval::default(), slices(&f));
     sample(&mut r, &mut f, 0, 80000, 17000);
     assert_eq!(&f[..3], &old[..3]);
     assert!(csv(&f).contains("80,000;17,000;1360,000"));
@@ -224,7 +308,7 @@ fn skips_full_logger_unknown_and_torn_headers() {
     );
     assert!(!owned(&f[3], 4));
     let mut other = Recorder::default();
-    other.toggle(0, slices(&[[0; SECTOR]; SECTORS]));
+    other.toggle(0, CsvInterval::default(), slices(&[[0; SECTOR]; SECTORS]));
     assert!(other.status == Status::Occupied);
 }
 
@@ -233,7 +317,7 @@ fn saved_graph_survives_loss_of_recorder_and_ignores_invalid_first_row() {
     let mut f = [[255; SECTOR]; SECTORS];
     {
         let mut r = Recorder::default();
-        r.toggle(0, slices(&f));
+        r.toggle(0, CsvInterval::default(), slices(&f));
         sample(&mut r, &mut f, 0, 99999, 32767);
         sample(&mut r, &mut f, 65535000, 5000, 0);
     }

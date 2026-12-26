@@ -64,6 +64,7 @@ fn pages() -> Vec<Page> {
         settings(SettingsFocus::Rotation),
         settings(SettingsFocus::EnergyMemory),
         settings(SettingsFocus::TimerMode),
+        settings(SettingsFocus::CsvInterval),
     ];
     pages.extend(ShortcutPage::ALL.map(|guide| settings(SettingsFocus::Shortcuts(guide))));
     for group in Group::ALL {

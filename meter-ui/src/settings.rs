@@ -5,16 +5,23 @@ use firmware_core::buttons::{SettingsFocus, ShortcutPage};
 use firmware_core::calibration::{Calibration, Quantity, Step, Wizard};
 use firmware_core::settings::{BRIGHTNESS_PERCENT, Item, Rotation, Settings};
 
-// Both six-row layouts end at y=115 and leave the footer clear.
-const MENU_HEIGHT: u32 = 16;
+// The rows end by y=115 and leave the footer clear.
 const LAST_BASELINE: i32 = 115;
 const _: () = assert!(LAST_BASELINE + 4 < HINT_BASELINE - 10);
 
+/// A frame `height` tall round the capitals on `baseline`.
+fn row_frame(left: i32, baseline: i32, width: u32, height: u32) -> Rectangle {
+    Rectangle::new(
+        Point::new(left, baseline - 5 - height as i32 / 2),
+        Size::new(width, height),
+    )
+}
+
 /// The frame round a settings value while Left/Right change it.
-fn value_frame<D: Target>(target: &mut D, left: i32, baseline: i32) {
+fn value_frame<D: Target>(target: &mut D, left: i32, baseline: i32, height: u32) {
     rounded_outline(
         target,
-        Rectangle::new(Point::new(left, baseline - 13), Size::new(78, MENU_HEIGHT)),
+        row_frame(left, baseline, 78, height),
         CORNER,
         YELLOW,
     );
@@ -56,22 +63,21 @@ pub fn draw_settings_for<const LOGS: bool>(
     let row_font = &BOLD;
     let rows = Item::rows(LOGS);
     let pitch = (LAST_BASELINE - SETTINGS_BASELINE) / (rows.len() as i32 - 1);
+    // Six rows are 16 px apart. Lite's seven are 13, which a frame overlaps
+    // only where the next row has no ink.
+    let height = if rows.len() > 6 { 14 } else { 16 };
     for (index, &item) in rows.iter().enumerate() {
         let baseline = SETTINGS_BASELINE + index as i32 * pitch;
         let selected = item == focus.row();
         if selected && item == Item::Calibration {
-            sweep(
-                target,
-                Rectangle::new(Point::new(4, baseline - 13), Size::new(232, MENU_HEIGHT)),
-                reset_hold,
-            );
+            sweep(target, row_frame(4, baseline, 232, height), reset_hold);
         }
         if selected {
             // Dim while its value is being changed, which then takes the
             // highlight.
             rounded_outline(
                 target,
-                Rectangle::new(Point::new(4, baseline - 13), Size::new(232, MENU_HEIGHT)),
+                row_frame(4, baseline, 232, height),
                 CORNER,
                 if focus == SettingsFocus::Row(item) {
                     YELLOW
@@ -93,6 +99,7 @@ pub fn draw_settings_for<const LOGS: bool>(
             Item::Rotation => "ROTATION",
             Item::EnergyMemory => "ENERGY MEMORY",
             Item::TimerMode => "TIMER",
+            Item::CsvInterval => "CSV EVERY",
             Item::Calibration => "CALIBRATION",
             Item::ChargingLogs => "CHARGING LOGS",
             Item::Shortcuts => "SHORTCUTS",
@@ -109,13 +116,14 @@ pub fn draw_settings_for<const LOGS: bool>(
             Item::Brightness => brightness_bars(
                 target,
                 baseline,
+                height,
                 settings.brightness_step(),
                 focus == SettingsFocus::Brightness,
             ),
             Item::Rotation => {
                 let editing = focus == SettingsFocus::Rotation;
                 if editing {
-                    value_frame(target, 154, baseline);
+                    value_frame(target, 154, baseline, height);
                 }
                 let value = match settings.rotation {
                     Rotation::Auto => "AUTO",
@@ -133,7 +141,7 @@ pub fn draw_settings_for<const LOGS: bool>(
             }
             Item::EnergyMemory => {
                 if focus == SettingsFocus::EnergyMemory {
-                    value_frame(target, 154, baseline);
+                    value_frame(target, 154, baseline, height);
                 }
                 text(
                     target,
@@ -146,12 +154,25 @@ pub fn draw_settings_for<const LOGS: bool>(
             }
             Item::TimerMode => {
                 if focus == SettingsFocus::TimerMode {
-                    value_frame(target, 154, baseline);
+                    value_frame(target, 154, baseline, height);
                 }
                 text(
                     target,
                     row_font,
                     settings.timer_mode.label(),
+                    Point::new(193, baseline),
+                    HorizontalAlignment::Center,
+                    if selected { YELLOW } else { MUTED },
+                );
+            }
+            Item::CsvInterval => {
+                if focus == SettingsFocus::CsvInterval {
+                    value_frame(target, 154, baseline, height);
+                }
+                text(
+                    target,
+                    row_font,
+                    settings.csv_interval.label(),
                     Point::new(193, baseline),
                     HorizontalAlignment::Center,
                     if selected { YELLOW } else { MUTED },
@@ -201,10 +222,23 @@ pub fn draw_settings_for<const LOGS: bool>(
         );
         return;
     }
+    #[cfg(not(feature = "charging-logs"))]
+    let lasts;
     hint(
         target,
         header,
         match focus {
+            #[cfg(not(feature = "charging-logs"))]
+            SettingsFocus::CsvInterval => {
+                let seconds = firmware_core::csv_lite::CAPACITY as u32
+                    * u32::from(settings.csv_interval.seconds());
+                lasts = Label::starting(b"OK done  lasts up to ")
+                    .fixed(seconds / 3600, 0)
+                    .push(b"h")
+                    .fixed(seconds / 60 % 60, 0)
+                    .push(b"m");
+                lasts.as_str()
+            }
             SettingsFocus::Brightness => "< > dimmer/brighter  OK done",
             SettingsFocus::Rotation => "< > rotation  OK done",
             SettingsFocus::EnergyMemory => "OK done  shorter = more wear",
@@ -259,7 +293,7 @@ fn shortcuts<D: Target>(target: &mut D, page: ShortcutPage) {
             [
                 ("< >", "Power / V / A"),
                 ("BACK", "Live graph"),
-                ("REC", "Saves every 3s"),
+                ("REC", "See CSV EVERY"),
                 ("Power off", "Keeps CSV"),
             ],
         ),
@@ -524,20 +558,28 @@ pub fn draw_calibration<D: Target>(
 
 /// One bar per brightness level, rising left to right, lit up to `step`;
 /// framed while being changed.
-fn brightness_bars<D: Target>(target: &mut D, baseline: i32, step: usize, editing: bool) {
+fn brightness_bars<D: Target>(
+    target: &mut D,
+    baseline: i32,
+    height: u32,
+    step: usize,
+    editing: bool,
+) {
     let left = 159;
     if editing {
-        value_frame(target, left - 5, baseline);
+        value_frame(target, left - 5, baseline, height);
     }
+    let tallest = height as usize - 2;
+    let bottom = row_frame(0, baseline, 1, height).bottom_right().unwrap().y;
     let top = BRIGHTNESS_PERCENT.len() - 1;
     for index in 0..=top {
         // The tallest just fits inside the frame.
-        let height = (2 + 12 * index / top) as u32;
+        let height = (2 + (tallest - 2) * index / top) as u32;
         let color = if index <= step { YELLOW } else { RULE };
         fill(
             target,
             Rectangle::new(
-                Point::new(left + 12 * index as i32, baseline + 2 - height as i32),
+                Point::new(left + 12 * index as i32, bottom - height as i32),
                 Size::new(9, height),
             ),
             color,

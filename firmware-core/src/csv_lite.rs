@@ -1,6 +1,7 @@
 //! One manually armed session. Never erase on start, stop, export or power loss.
 //! Each slot ends with a separate commit word. Time is elapsed, not wall time.
 use crate::charging_log::{SECTOR, SECTORS, sector_free};
+use crate::settings::CsvInterval;
 
 pub type Sectors<'a> = [&'a [u8]; SECTORS];
 /// Clear boot only. Require a stable release before a fresh 2 s OK hold.
@@ -24,7 +25,6 @@ impl Confirm {
         None
     }
 }
-const PERIOD: u64 = 3000;
 /// A longer pause between readings starts the average over, so a row never
 /// mixes readings from both sides of an outage.
 const MAX_GAP: u64 = 500;
@@ -32,6 +32,13 @@ const MAX_GAP: u64 = 500;
 const STALLED: u64 = 1000;
 const STRIDE: usize = 8;
 const ROWS: usize = SECTOR / STRIDE - 1;
+/// Rows in a recording with every sector free.
+pub const CAPACITY: usize = ROWS * SECTORS;
+/// A row keeps the low 16 bits of its elapsed seconds. They restart after
+/// 18 h, which a reader sees as a time before the previous row's: at most
+/// this often in one recording, and never by 18 h or more between two rows.
+const RESTARTS: usize = 3;
+const TIME_LIMIT: u32 = (RESTARTS as u32 + 1) << 16;
 const MAGIC: u32 = u32::from_le_bytes(*b"XCV1");
 const fn header(index: usize) -> [u32; 2] {
     [MAGIC, !MAGIC ^ index as u32]
@@ -67,11 +74,15 @@ fn valid([value, word]: [u32; 2]) -> bool {
 
 #[derive(Default)]
 pub struct Recorder {
+    /// The pace this recording started with.
+    pub every: CsvInterval,
     free: u8,
     sector: usize,
     row: usize,
     start: u64,
     next: u64,
+    /// Elapsed seconds of the last row.
+    saved: u32,
     /// Readings since the last row, in mV and mA, and when the last one came.
     sums: [u32; 2],
     count: u32,
@@ -91,7 +102,8 @@ pub enum Status {
 }
 
 impl Recorder {
-    pub fn toggle(&mut self, now: u64, sectors: Sectors<'_>) {
+    /// Stop, or start with a row `every` so often.
+    pub fn toggle(&mut self, now: u64, every: CsvInterval, sectors: Sectors<'_>) {
         if self.status == Status::Recording {
             self.status = if self.row == 0 {
                 Status::Idle
@@ -111,6 +123,7 @@ impl Recorder {
             }
         }
         *self = Self {
+            every,
             free,
             sector: free.trailing_zeros() as usize,
             start: now,
@@ -134,7 +147,7 @@ impl Recorder {
         self.status == Status::Recording && ms.saturating_sub(self.last) > STALLED
     }
 
-    /// Take every calibrated reading and save their average once per period;
+    /// Take every calibrated reading and save their average once per interval;
     /// the first row is the first reading alone. Missed intervals are visible
     /// in elapsed times. Never invent zero-current samples or catch up by
     /// repeating an observation.
@@ -161,10 +174,11 @@ impl Recorder {
         }
         let [mv, ma] = self.sums.map(|sum| (sum + self.count / 2) / self.count);
         let elapsed = ms - self.start;
-        let Ok(seconds) = u16::try_from(elapsed / 1000) else {
+        let seconds = u32::try_from(elapsed / 1000).unwrap_or(u32::MAX);
+        if seconds >= TIME_LIMIT || seconds - self.saved > u32::from(u16::MAX) {
             self.status = Status::Full;
             return;
-        };
+        }
         if mv >= 100_000 || ma >= 1 << 15 {
             self.status = Status::Failed;
             return;
@@ -183,14 +197,17 @@ impl Recorder {
         }
         // 17 bits for calibrated millivolts, 15 for absolute milliamps.
         let value = mv | (ma << 17);
-        if !program(i, (self.row + 1) * STRIDE, [value, seal(value, seconds)]) {
+        let words = [value, seal(value, seconds as u16)];
+        if !program(i, (self.row + 1) * STRIDE, words) {
             self.status = Status::Failed;
             return;
         }
         self.row += 1;
         self.sums = [0; 2];
         self.count = 0;
-        self.next = self.start + (elapsed / PERIOD + 1) * PERIOD;
+        self.saved = seconds;
+        let period = u64::from(self.every.seconds()) * 1000;
+        self.next = self.start + (elapsed / period + 1) * period;
         if self.row == ROWS && self.free == 0 {
             self.status = Status::Full;
         }
@@ -206,34 +223,62 @@ const ROOT: usize = 1 + 2 * FAT;
 const DATA: usize = ROOT + 1;
 const LABEL: &[u8; 11] = b"KWS CSV    ";
 const COLUMNS: &[u8] = b"Tiempo_s;Voltaje_V;Corriente_A;Potencia_W\r\n";
-const TEMPLATE: &[u8; 30] = b"00000;00,000;00,000;0000,000\r\n";
-const _: () = assert!(
-    COLUMNS.len() + ROWS * SECTORS * TEMPLATE.len() <= (BLOCKS as usize - DATA) * BLOCK_BYTES
-);
+const TEMPLATE: &[u8; 31] = b"000000;00,000;00,000;0000,000\r\n";
+const _: () =
+    assert!(COLUMNS.len() + CAPACITY * TEMPLATE.len() <= (BLOCKS as usize - DATA) * BLOCK_BYTES);
 
 pub struct Disk<'a> {
     sectors: Sectors<'a>,
     rows: [usize; SECTORS],
+    /// The rows where the saved seconds start over.
+    restarts: [usize; RESTARTS],
+    /// The pace of the recording, as most rows show it: it is not saved.
+    pub every: CsvInterval,
     size: usize,
 }
 
 impl<'a> Disk<'a> {
     pub fn new(sectors: Sectors<'a>) -> Self {
+        let mut restarts = [usize::MAX; RESTARTS];
+        let mut free = restarts.iter_mut();
+        let mut paces = CsvInterval::ALL.map(|every| (0u16, every));
+        let mut previous: Option<u16> = None;
+        let mut total = 0;
         let rows = core::array::from_fn(|i| {
             let bytes = sectors[i];
             if !owned(bytes, i) {
                 return 0;
             }
-            bytes[STRIDE..]
-                .as_chunks::<STRIDE>()
-                .0
-                .iter()
-                .take_while(|slot| valid(pair(*slot)))
-                .count()
+            let first = total;
+            for slot in bytes[STRIDE..].as_chunks::<STRIDE>().0 {
+                let words = pair(slot);
+                if !valid(words) {
+                    break;
+                }
+                let time = words[1] as u16;
+                if let Some(last) = previous.replace(time) {
+                    if time < last
+                        && let Some(row) = free.next()
+                    {
+                        *row = total;
+                    }
+                    let step = time.wrapping_sub(last);
+                    if let Some(pace) = paces.iter_mut().find(|(_, e)| e.seconds() == step) {
+                        pace.0 += 1;
+                    }
+                }
+                total += 1;
+            }
+            total - first
         });
+        let most = paces.into_iter().max_by_key(|(count, _)| *count);
         Self {
             sectors,
             rows,
+            restarts,
+            every: most
+                .filter(|(count, _)| *count != 0)
+                .map_or_else(CsvInterval::default, |(_, every)| every),
             size: COLUMNS.len() + rows.iter().sum::<usize>() * TEMPLATE.len(),
         }
     }
@@ -247,7 +292,7 @@ impl<'a> Disk<'a> {
     pub fn curve(
         &self,
         trace: crate::power_history::GraphTrace,
-    ) -> impl Iterator<Item = (u16, u32)> + '_ {
+    ) -> impl Iterator<Item = (u32, u32)> + '_ {
         use crate::power_history::GraphTrace;
         (0..self.rows.iter().sum::<usize>()).filter_map(move |n| {
             let (time, mv, ma) = self.reading(n)?;
@@ -260,14 +305,17 @@ impl<'a> Disk<'a> {
         })
     }
 
-    fn reading(&self, mut n: usize) -> Option<(u16, u32, u32)> {
+    /// Row `n`: elapsed seconds, millivolts and milliamps.
+    fn reading(&self, mut n: usize) -> Option<(u32, u32, u32)> {
+        let restarts = self.restarts.iter().filter(|row| **row <= n).count() as u32;
         for (i, count) in self.rows.iter().copied().enumerate() {
             if n >= count {
                 n -= count;
                 continue;
             }
             let [value, time] = pair(&self.sectors[i][(n + 1) * STRIDE..]);
-            return Some((time as u16, value & 0x1ffff, value >> 17));
+            let time = restarts << 16 | time & 0xffff;
+            return Some((time, value & 0x1ffff, value >> 17));
         }
         None
     }
@@ -275,15 +323,9 @@ impl<'a> Disk<'a> {
     fn row(&self, n: usize) -> [u8; TEMPLATE.len()] {
         if let Some((time, mv, ma)) = self.reading(n) {
             let mut row = *TEMPLATE;
-            for (p, mut number) in [
-                (0, u32::from(time)),
-                (6, mv),
-                (13, ma),
-                (20, mv * ma / 1000),
-            ] {
+            for (p, mut number) in [(0, time), (7, mv), (14, ma), (21, mv * ma / 1000)] {
                 let end = match p {
-                    0 => 5,
-                    20 => 28,
+                    21 => 29,
                     _ => p + 6,
                 };
                 for d in row[p..end].iter_mut().rev() {

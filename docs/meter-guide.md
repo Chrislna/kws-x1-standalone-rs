@@ -116,7 +116,7 @@ point the way it flows (they follow the screen rotation).
 | **Charger** | the offer (`*` = needs a 5 A cable), the charger's identity, maker and peak ratings, power status and source info, the battery of a power bank or a phone powering the meter, QC, SCP, FCP and AFC results | OK to scroll; hold OK: full scan (Quick Charge, SCP/FCP identification, AFC voltage tests, PD, EPR, and the 5 A cable test with the plug in the charger) |
 | **Cable** | the cable's e-marker: a readable summary (type, speed, rating, length, alt modes, maker), identity, ratings, status and modes | OK to scroll; hold OK to read the e-marker (drops to fixed 5 V first) |
 | **System** | serial number, firmware version, estimated meter temperature, I2C bus state and counters, frame and button timing, stack use, `LAST RESET:` cause | OK to scroll |
-| **Settings** | `BRIGHTNESS` (6 levels, 60% at first), `ROTATION` (`AUTO` follows the tilt sensor, `NORMAL`, `FLIPPED`), `ENERGY MEMORY`, `TIMER`, `CALIBRATION` and either `SHORTCUTS` (Lite) or `CHARGING LOGS` (full) | Left/Right row, OK change it, Left/Right value, OK or Back done |
+| **Settings** | `BRIGHTNESS` (6 levels, 60% at first), `ROTATION` (`AUTO` follows the tilt sensor, `NORMAL`, `FLIPPED`), `ENERGY MEMORY`, `TIMER`, `CSV EVERY` (Lite), `CALIBRATION` and either `SHORTCUTS` (Lite) or `CHARGING LOGS` (full) | Left/Right row, OK change it, Left/Right value, OK or Back done |
 
 **PD-only controls.** In ON/SINK with no load connected, hold OK for 0.5 s
 on Charger to restart into a normal PD scan. Release the keys after each scan.
@@ -134,7 +134,8 @@ unknown state. A port without PD does not close it.
 
 ### What is saved
 
-Brightness, rotation, the energy-memory interval, timer mode, calibration and
+Brightness, rotation, the energy-memory interval, timer mode, the CSV interval,
+calibration and
 the Charging Logs recording switch are saved to flash once you finish changing
 them, and come back at the next
 power-up, as does the mode the meter restarts the
@@ -526,11 +527,14 @@ from left to right and reset once full.
 
 Hold **Left + Right** for 0.5 s to start or stop recording. Look for red REC
 on Overview and a red mark on other screens. The first calibrated reading is
-saved, then every three seconds the average of the readings since the last row.
+saved, then the average of the readings since the last row, every 3 s or as
+**CSV EVERY** in Settings says: 1, 3, 10 or 30 s. A change applies to the next
+recording.
 Missing readings leave gaps in elapsed time. Yellow **NO DATA** on Overview, or
 a yellow mark elsewhere, means that readings stopped and nothing is being saved.
 The journal
-holds 5,115 samples with all five sectors available. Old log sectors are skipped.
+holds 5,115 rows with all five sectors available: 1 h 25 min, 4 h 15 min,
+14 h 12 min or 42 h 37 min. Old log sectors are skipped.
 Recording never resumes automatically or replaces a saved session.
 
 Stop and disconnect the meter. Leave its output empty and set OFF/PASS.
@@ -607,7 +611,7 @@ restores the original live view. Recording continues while browsing if it
 was active. The record shortcut is disabled inside this read-only view.
 
 This uses the same validated rows as USB export. Each point is the average
-up to the recorded time, nominally every three seconds. Missing intervals
+up to the recorded time, at the pace shown below the plot. Missing intervals
 appear as gaps. After power loss an unfinished row can be lost. Recording
 does not resume automatically. The 200 ms live history is RAM-only.
 
@@ -1429,6 +1433,9 @@ energy persistence, timer mode and calibration. The full build also has
 - **`TIMER`**: `ELAPSED` (default) counts powered-on time; `ACTIVE` counts
   intervals with power above 0.2 W in either direction. Saved. Switching modes
   preserves the accumulated time, including any previously saved time.
+- **`CSV EVERY`** (Lite only): `1s`, `3s` (default), `10s` or `30s` between the
+  rows of a [CSV recording](#csv-lite). Saved. The bottom line shows how long a
+  recording lasts with all sectors free.
 - **`CALIBRATION`**: `FACTORY` or `CUSTOM`. OK starts the calibration steps
   below; holding OK sweeps the row and, once full, restores the factory
   values. Saved.

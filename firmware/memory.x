@@ -65,6 +65,9 @@ SECTIONS
     /* Menu steps, too: only the button task takes them. Lite's main region has
      * no room left for them. */
     *(.text.*_13firmware_core7buttons*10Navigation*E4step*);
+    /* Likewise the settings page, which the meter task draws only for the button
+     * task's input. */
+    *(.text.*_8meter_ui8settings17draw_settings_for*);
     /* The PD offer lookup serves only the PD pages and the overview's protocol,
      * which the meter task draws after the upper check. */
     *(.text.*_8firmware2pd5offer* .rodata.*_8firmware2pd5offer*);

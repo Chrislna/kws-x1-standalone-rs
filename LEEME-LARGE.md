@@ -2,6 +2,22 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Intervalo del CSV a elegir
+
+- En SETTINGS, la fila CSV EVERY elige cada cuánto guarda una fila el CSV: 1, 3,
+  10 o 30 s. De fábrica sigue en 3 s. Se conserva al apagar.
+- Con los cinco sectores libres caben 1 h 25 min, 4 h 15 min, 14 h 12 min o
+  42 h 37 min. Al editar, la última línea indica lo que cabe.
+- Cada fila es la media de todas las lecturas de su intervalo. El cambio vale para
+  la siguiente grabación: la que está en marcha sigue con el suyo.
+- Tiempo_s tiene ahora seis cifras, porque 42 h no caben en cinco. Las sesiones ya
+  guardadas se leen igual.
+- Exporta y borra las grabaciones de más de 18 h antes de volver a una versión
+  anterior: esa versión las lee, pero el tiempo vuelve a empezar cada 18 h.
+
+Funciona en un medidor real. Las grabaciones de más de 18 h solo se han comprobado
+en el ordenador.
+
 ## Ajustes de STATS guardados
 
 - Los ajustes de STATS (End below, Low for, Pause timer, Power over y Dim after)
@@ -485,8 +501,9 @@ OK + → durante el arranque abre la confirmación de borrado del CSV.
 3. Usa ← o → para cambiar entre potencia, voltaje y corriente. BACK u OK
    vuelve al directo con la misma magnitud y escala que antes.
 
-El visor utiliza las mismas filas que el CSV de Excel, con una media cada
-3 s y huecos si faltan muestras. La apertura del visor no escribe en flash.
+El visor utiliza las mismas filas que el CSV de Excel, con una media por
+intervalo y huecos si faltan muestras. Abajo indica el intervalo, por ejemplo
+3s/pt. La apertura del visor no escribe en flash.
 Las dos flechas juntas no cambian la grabación dentro del visor. Si estaba
 activa, continúa hasta que la pares en directo, se llene o se corte la corriente.
 Tras un corte se conservan las filas confirmadas. La última puede quedar
@@ -497,15 +514,15 @@ La curva con detalle de 200 ms solo existe en RAM y se pierde al apagar.
 
 Mantén **← + →** medio segundo para grabar y repite para parar. Aparece REC
 en rojo en Overview y una marca roja en el resto de pantallas. Se guarda la
-primera lectura y después, cada tres segundos, la media de las lecturas desde
-la fila anterior. Los fallos de lectura pueden dejar saltos de tiempo. Si la
+primera lectura y después, cada 3 s o lo que indique CSV EVERY en SETTINGS, la
+media de las lecturas desde la fila anterior. Los fallos de lectura pueden dejar saltos de tiempo. Si la
 marca pasa a amarillo (NO DATA en Overview), no llegan lecturas y no se está
 guardando nada. El fichero contiene segundos transcurridos, voltios,
 magnitud de la corriente en amperios y vatios. La potencia se calcula al
 exportar multiplicando las medias de tensión y corriente. El registro es independiente
 de la escala y de los cursores de GRAPH.
 
-Con los cinco sectores libres caben 5.115 lecturas, unas 4 h 15 min. Los
+Con los cinco sectores libres caben 5.115 filas: 4 h 15 min a 3 s. Los
 sectores con datos anteriores se respetan y reducen la capacidad. Al llenar
 el espacio se detiene la grabación. Una sesión guardada bloquea otra hasta
 que la borres. Cada fila se verifica por separado. Tras perder alimentación

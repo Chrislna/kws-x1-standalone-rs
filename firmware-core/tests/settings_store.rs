@@ -849,6 +849,36 @@ fn stats_settings_are_ignored_by_builds_without_them() {
     assert_eq!(Store::open().1, Some(settings));
 }
 
+// The CSV interval has a record of its own, which sectors of older builds
+// lack: they must still read, move and keep the default until it changes.
+#[test]
+fn csv_interval_survives_reopening_and_a_new_sector() {
+    use firmware_core::settings::{CsvInterval, Settings};
+    use settings_store::Store;
+
+    const CLAIM: u32 = 0x4b57_5354;
+    let _turn = flash_turn();
+    flash::reset(flash::BLANK, usize::MAX);
+    assert!(flash::write(0, 0, &[CLAIM]));
+    let word = Settings::default().encode();
+    assert!(flash::write(0, 8, &[word, !word]));
+    let (mut store, saved) = Store::open();
+    let mut settings = saved.unwrap();
+    assert_eq!(settings, Settings::default());
+    assert_eq!(settings.csv_interval, CsvInterval::Seconds3);
+
+    settings.csv_interval = CsvInterval::Seconds30;
+    let writes = flash::WRITES.load(Ordering::Relaxed);
+    assert!(store.save(settings));
+    assert_eq!(flash::WRITES.load(Ordering::Relaxed), writes + 1);
+    assert_eq!(Store::open().1, Some(settings));
+    for change in 0..2 * flash::SECTOR / 8 {
+        settings.brightness = (change % 2) as u8;
+        assert!(store.save(settings));
+    }
+    assert_eq!(Store::open().1, Some(settings));
+}
+
 // A saved NORMAL or LARGE setting must not mask current settings or
 // break a sector rollover. The old size tag was 0x54 with bit 16 for NORMAL.
 #[test]

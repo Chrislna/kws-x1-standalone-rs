@@ -4,7 +4,7 @@
 
 use firmware_core::calibration::{FIELDS, Found};
 use firmware_core::settings::{
-    AfcFindings, FcpFindings, NextBoot, ScpFindings, Settings, TimerMode,
+    AfcFindings, CsvInterval, FcpFindings, NextBoot, ScpFindings, Settings, TimerMode,
 };
 use single_wire_protocols::scp::Capabilities;
 
@@ -37,10 +37,10 @@ const SCP_FIELDS: usize = 7;
 pub use firmware_core::settings::SaveStatus as Status;
 
 /// Single-word records written for `Settings`, in write order: the settings
-/// word, each calibration field, FCP findings, AFC findings, timer mode and,
-/// in INSTRUMENTS, STATS' settings.
+/// word, each calibration field, FCP findings, AFC findings, timer mode, CSV
+/// interval and, in INSTRUMENTS, STATS' settings.
 /// Legacy text-size words (tag 0x54) are ignored as unknown records.
-const SINGLES: usize = 4 + FIELDS + LAB;
+const SINGLES: usize = 5 + FIELDS + LAB;
 const LAB: usize = cfg!(all(feature = "instruments", not(feature = "charging-logs"))) as usize;
 
 /// Encode every single-word record for `settings` in write order.
@@ -51,9 +51,10 @@ fn single_records(settings: Settings) -> [u32; SINGLES] {
     records[1 + FIELDS] = FcpFindings::record(settings.fcp_findings);
     records[2 + FIELDS] = AfcFindings::record(settings.afc_findings);
     records[3 + FIELDS] = TimerMode::record(settings.timer_mode);
+    records[4 + FIELDS] = settings.csv_interval.record();
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     {
-        records[4 + FIELDS] = settings.lab.record();
+        records[5 + FIELDS] = settings.lab.record();
     }
     records
 }
@@ -78,6 +79,7 @@ struct Records {
     fcp: Option<Option<FcpFindings>>,
     afc: Option<Option<AfcFindings>>,
     timer: Option<TimerMode>,
+    csv: Option<CsvInterval>,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     lab: Option<firmware_core::lab::Config>,
 }
@@ -102,8 +104,8 @@ impl Records {
         false
     }
 
-    /// STATS' settings do not count: a sector from before them must still move,
-    /// and no other sector of that age holds any.
+    /// The CSV interval and STATS' settings do not count: a sector from before
+    /// them must still move, and no other sector of that age holds any.
     fn complete(self) -> bool {
         self.settings.is_some_and(|s| {
             s.scp_findings != Some(ScpFindings::Confirmed) || self.scp_ratings.is_some()
@@ -119,6 +121,7 @@ impl Records {
             || self.fcp.is_some()
             || self.afc.is_some()
             || self.timer.is_some()
+            || self.csv.is_some()
             || self.has_lab())
         .then(|| Settings {
             calibration: self.calibration.calibration(),
@@ -126,6 +129,7 @@ impl Records {
             fcp_findings: self.fcp.flatten(),
             afc_findings: self.afc.flatten(),
             timer_mode: self.timer.unwrap_or_default(),
+            csv_interval: self.csv.unwrap_or_default(),
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             lab: self.lab.unwrap_or_default(),
             ..self.settings.unwrap_or_default()
@@ -181,6 +185,8 @@ fn scan(base: usize, found: &mut Records) -> usize {
                     found.afc = Some(afc);
                 } else if let Some(timer) = TimerMode::read(word) {
                     found.timer = Some(timer);
+                } else if let Some(csv) = CsvInterval::read(word) {
+                    found.csv = Some(csv);
                 } else if let Some(settings) = Settings::decode(word) {
                     if settings.scp_findings != Some(ScpFindings::Confirmed) {
                         found.scp_ratings = None;

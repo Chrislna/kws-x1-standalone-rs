@@ -6,6 +6,13 @@ pub fn csv_notice<D: Target>(target: &mut D, title: &str, detail: &str) {
     notice(target, title, detail, CYAN);
 }
 
+/// A recording just started, with a row `every` so often.
+#[cfg(not(feature = "charging-logs"))]
+pub fn csv_started<D: Target>(target: &mut D, every: firmware_core::settings::CsvInterval) {
+    let message = Label::starting(b"REC CSV  ").push(every.label().as_bytes());
+    draw_toast(target, message.as_str());
+}
+
 /// `stalled`: recording is on but no readings arrive, so nothing is saved.
 #[cfg(not(feature = "charging-logs"))]
 pub fn csv_recording<D: Target>(target: &mut D, overview: bool, stalled: bool) {

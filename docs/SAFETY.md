@@ -432,7 +432,8 @@ partner is erased. This protects rollover, not
 atomicity across several independent record appends. With no safe destination,
 changes stay in RAM. Failed attempts remain failures until a change triggers
 another save. The settings page distinguishes full storage from write failure.
-Old settings decode with energy memory Off. The `instruments` build keeps the
+Old settings decode with energy memory Off. The CSV interval has a companion
+record of its own (tag 0x63), 3 s without one. The `instruments` build keeps the
 settings of STATS, night mode included, in one more companion record (tag 0x4c),
 saved when their editor closes. Sectors without it use the defaults, and other
 builds skip it. Startup applies the saved brightness and night mode

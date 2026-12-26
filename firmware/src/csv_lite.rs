@@ -60,8 +60,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn toggle(&mut self, now: u64) {
-        self.recorder.toggle(now, sectors());
+    pub fn toggle(&mut self, now: u64, every: firmware_core::settings::CsvInterval) {
+        self.recorder.toggle(now, every, sectors());
         self.toast_until = now + 2500;
     }
 
@@ -95,7 +95,9 @@ impl Writer {
                 canvas,
                 match status {
                     Status::Idle => "NO SAMPLE",
-                    Status::Recording => "REC CSV  3s",
+                    Status::Recording => {
+                        return ui::logger::csv_started(canvas, self.recorder.every);
+                    }
                     Status::Saved => "CSV SAVED - EXPORT FIRST",
                     Status::Full => "CSV FULL - EXPORT",
                     Status::Occupied => "NO FREE CSV SECTOR",

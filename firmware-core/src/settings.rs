@@ -112,6 +112,61 @@ impl TimerMode {
     }
 }
 
+/// How often a CSV recording saves a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CsvInterval {
+    Second1,
+    #[default]
+    Seconds3,
+    Seconds10,
+    Seconds30,
+}
+
+/// CSV interval record: tag in the top byte, position in [`CsvInterval::ALL`]
+/// in the lowest, zeros between. Builds without it skip the record.
+const CSV_RECORD_TAG: u32 = 0x63;
+
+impl CsvInterval {
+    /// Saved by position: only ever add at the end.
+    pub const ALL: [Self; 4] = [
+        Self::Second1,
+        Self::Seconds3,
+        Self::Seconds10,
+        Self::Seconds30,
+    ];
+
+    pub fn seconds(self) -> u16 {
+        match self {
+            Self::Second1 => 1,
+            Self::Seconds3 => 3,
+            Self::Seconds10 => 10,
+            Self::Seconds30 => 30,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Second1 => "1s",
+            Self::Seconds3 => "3s",
+            Self::Seconds10 => "10s",
+            Self::Seconds30 => "30s",
+        }
+    }
+
+    /// The flash record keeping this interval.
+    pub fn record(self) -> u32 {
+        CSV_RECORD_TAG << 24 | self as u32
+    }
+
+    /// Unpack [`Self::record`]: `None` unless `word` is one.
+    pub fn read(word: u32) -> Option<Self> {
+        if word >> 24 != CSV_RECORD_TAG {
+            return None;
+        }
+        Self::ALL.get((word & 0x00ff_ffff) as usize).copied()
+    }
+}
+
 /// Screen orientation: follow the tilt sensor, or stay fixed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rotation {
@@ -503,6 +558,9 @@ pub struct Settings {
     /// What the timer counts; kept in a record of its own
     /// ([`TimerMode::record`]), which [`Self::encode`] leaves out.
     pub timer_mode: TimerMode,
+    /// The pace of CSV recordings, in a record of its own
+    /// ([`CsvInterval::record`]).
+    pub csv_interval: CsvInterval,
     pub next_boot: NextBoot,
     /// The full scan's Quick Charge result, for its PD part to show; that
     /// boot clears it.
@@ -537,6 +595,7 @@ impl Default for Settings {
             rotation: Rotation::Auto,
             energy_memory: EnergyMemory::Off,
             timer_mode: TimerMode::Elapsed,
+            csv_interval: CsvInterval::Seconds3,
             next_boot: NextBoot::Normal,
             qc_findings: None,
             scp_findings: None,
@@ -658,6 +717,12 @@ impl Settings {
         self.energy_memory = all[next % all.len()];
     }
 
+    pub fn step_csv_interval(&mut self, forward: bool) {
+        let all = CsvInterval::ALL;
+        let step = if forward { 1 } else { all.len() - 1 };
+        self.csv_interval = all[(self.csv_interval as usize + step) % all.len()];
+    }
+
     /// The other timer mode.
     pub fn toggle_timer_mode(&mut self) {
         self.timer_mode = match self.timer_mode {
@@ -734,6 +799,7 @@ impl Settings {
             rotation,
             energy_memory,
             timer_mode: TimerMode::default(),
+            csv_interval: CsvInterval::default(),
             next_boot,
             qc_findings,
             scp_findings,
@@ -760,6 +826,7 @@ pub enum Item {
     Calibration,
     ChargingLogs,
     Shortcuts,
+    CsvInterval,
 }
 
 impl Item {
@@ -772,13 +839,14 @@ impl Item {
         Self::ChargingLogs,
     ];
 
-    // The full build's row numbers are used in saved snapshots. Only the
-    // last entry in the Lite menu differs, and it has no persisted state.
-    const LITE: [Self; 6] = [
+    // The full build's row numbers are used in saved snapshots. Only Lite
+    // records CSV and has the shortcuts in place of the charging logs.
+    const LITE: [Self; 7] = [
         Self::Brightness,
         Self::Rotation,
         Self::EnergyMemory,
         Self::TimerMode,
+        Self::CsvInterval,
         Self::Calibration,
         Self::Shortcuts,
     ];
@@ -943,6 +1011,35 @@ mod tests {
         assert_eq!(settings.timer_mode, TimerMode::Active);
         settings.toggle_timer_mode();
         assert_eq!(settings.timer_mode, TimerMode::Elapsed);
+    }
+
+    #[test]
+    fn csv_interval_record_round_trips_and_steps_both_ways() {
+        for every in CsvInterval::ALL {
+            assert_eq!(CsvInterval::read(every.record()), Some(every));
+            let number = every.label().strip_suffix('s').unwrap();
+            assert_eq!(number.parse(), Ok(every.seconds()));
+            assert_eq!(Settings::decode(every.record()), None);
+            assert_eq!(TimerMode::read(every.record()), None);
+        }
+        for word in [
+            0x6300_0004,
+            0x6301_0001,
+            0x6400_0001,
+            u32::MAX,
+            Settings::default().encode(),
+        ] {
+            assert_eq!(CsvInterval::read(word), None);
+        }
+        let mut settings = Settings::default();
+        assert_eq!(settings.csv_interval.seconds(), 3);
+        for seconds in [10, 30, 1, 3] {
+            settings.step_csv_interval(true);
+            assert_eq!(settings.csv_interval.seconds(), seconds);
+        }
+        settings.step_csv_interval(false);
+        settings.step_csv_interval(false);
+        assert_eq!(settings.csv_interval.seconds(), 30);
     }
 
     #[test]

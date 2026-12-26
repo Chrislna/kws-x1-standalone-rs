@@ -802,6 +802,7 @@ pub enum SettingsFocus {
     Rotation,
     EnergyMemory,
     TimerMode,
+    CsvInterval,
     /// The calibration steps run; Back cancels them.
     Calibrate(Wizard),
     Logs(LogFocus),
@@ -875,6 +876,7 @@ impl SettingsFocus {
             Self::Rotation => Item::Rotation,
             Self::EnergyMemory => Item::EnergyMemory,
             Self::TimerMode => Item::TimerMode,
+            Self::CsvInterval => Item::CsvInterval,
             Self::Calibrate(_) => Item::Calibration,
             Self::Logs(_) => Item::ChargingLogs,
             Self::Shortcuts(_) => Item::Shortcuts,
@@ -1062,6 +1064,7 @@ impl Page {
                     | SettingsFocus::Rotation
                     | SettingsFocus::EnergyMemory
                     | SettingsFocus::TimerMode
+                    | SettingsFocus::CsvInterval
                     | SettingsFocus::Calibrate(_)
             )
         )
@@ -2271,6 +2274,7 @@ impl<const LOGS: bool> Navigation<LOGS> {
                 input.settings.step_energy_memory(forward)
             }
             Page::Settings(SettingsFocus::TimerMode) => input.settings.toggle_timer_mode(),
+            Page::Settings(SettingsFocus::CsvInterval) => input.settings.step_csv_interval(forward),
             Page::Settings(SettingsFocus::Shortcuts(page)) => *page = page.step(forward),
             Page::Settings(SettingsFocus::Calibrate(wizard)) => wizard.step(forward, repeat),
             Page::Settings(SettingsFocus::Logs(focus)) => {
@@ -2729,6 +2733,7 @@ impl<const LOGS: bool> Navigation<LOGS> {
                     Item::Rotation => SettingsFocus::Rotation,
                     Item::EnergyMemory => SettingsFocus::EnergyMemory,
                     Item::TimerMode => SettingsFocus::TimerMode,
+                    Item::CsvInterval => SettingsFocus::CsvInterval,
                     Item::Calibration => {
                         SettingsFocus::Calibrate(Wizard::new(input.settings.calibration))
                     }

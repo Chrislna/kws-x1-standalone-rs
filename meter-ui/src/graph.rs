@@ -895,12 +895,12 @@ pub fn draw_csv_curve<D: Target>(
         GraphTrace::Voltage => VOLTS,
         GraphTrace::Current => AMPS,
     };
-    let (end, peak) = disk.curve(trace).fold((0u16, 0u32), |(end, peak), (t, v)| {
+    let (end, peak) = disk.curve(trace).fold((0u32, 0u32), |(end, peak), (t, v)| {
         (end.max(t), peak.max(v))
     });
     let scale = graph_scale(peak);
     let top = axis_label(scale, trace, false);
-    let duration = age(u32::from(end) * 1000, GraphWindow::Auto);
+    let duration = age(end * 1000, GraphWindow::Auto);
     let font = fit_text(top.len + trace.label().len() + duration.len + 2, 224);
     text(
         target,
@@ -931,16 +931,17 @@ pub fn draw_csv_curve<D: Target>(
     );
     grid(target, CONTENT_BOTTOM);
     // Plot the original seconds (including gaps), with no full-session copy.
-    let mut previous: Option<(u16, Point)> = None;
+    let every = u32::from(disk.every.seconds());
+    let mut previous: Option<(u32, Point)> = None;
     for (t, v) in disk.curve(trace) {
-        let x = PLOT_LEFT + (u32::from(t) * (PLOT_WIDTH - 1) / u32::from(end.max(1))) as i32;
+        let x = PLOT_LEFT + (t * (PLOT_WIDTH - 1) / end.max(1)) as i32;
         let y = CONTENT_BOTTOM
             - (u64::from(v) * (CONTENT_BOTTOM - PLOT_TOP) as u64 / u64::from(scale)) as i32;
         let point = Point::new(x, y);
-        // The 3 s cadence can differ by one second due to timestamp rounding.
+        // The cadence can differ by one second due to timestamp rounding.
         if let Some((last, from)) = previous
             && t >= last
-            && t - last <= 4
+            && t - last <= every + 1
         {
             if from != point {
                 line(target, from, point, color);
@@ -950,7 +951,10 @@ pub fn draw_csv_curve<D: Target>(
         }
         previous = Some((t, point));
     }
-    hint(target, header, "<> trace  3s/pt  BACK live");
+    let pace = Label::starting(b"<> trace  ")
+        .push(disk.every.label().as_bytes())
+        .push(b"/pt  BACK live");
+    hint(target, header, pace.as_str());
 }
 
 #[cfg(not(feature = "charging-logs"))]

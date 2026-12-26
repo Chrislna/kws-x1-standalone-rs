@@ -298,7 +298,7 @@ pub async fn meter_task(
             }
             #[cfg(not(feature = "charging-logs"))]
             if input.csv_toggle != update.csv_toggle {
-                csv.toggle(now.as_millis());
+                csv.toggle(now.as_millis(), update.settings.csv_interval);
             }
             #[cfg(feature = "charging-logs")]
             {
