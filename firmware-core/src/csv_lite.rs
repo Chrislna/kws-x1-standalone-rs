@@ -214,11 +214,13 @@ impl Recorder {
     }
 }
 
-// Read-only FAT12 superfloppy, one contiguous read-only file. No raw flash
+/// This build also exports the recording as a workbook ([`crate::xlsx`]).
+const WORKBOOK: bool = cfg!(all(feature = "instruments", not(feature = "charging-logs")));
+// Read-only FAT12 superfloppy, contiguous read-only files. No raw flash
 // or stale bytes in slack. Fixed-width rows allow random sector reads.
 pub const BLOCK_BYTES: usize = 512;
-pub const BLOCKS: u32 = 1024;
-const FAT: usize = 3;
+pub const BLOCKS: u32 = if WORKBOOK { 2048 } else { 1024 };
+const FAT: usize = if WORKBOOK { 6 } else { 3 };
 const ROOT: usize = 1 + 2 * FAT;
 const DATA: usize = ROOT + 1;
 const LABEL: &[u8; 11] = b"KWS CSV    ";
@@ -226,6 +228,59 @@ const COLUMNS: &[u8] = b"Tiempo_s;Voltaje_V;Corriente_A;Potencia_W\r\n";
 const TEMPLATE: &[u8; 31] = b"000000;00,000;00,000;0000,000\r\n";
 const _: () =
     assert!(COLUMNS.len() + CAPACITY * TEMPLATE.len() <= (BLOCKS as usize - DATA) * BLOCK_BYTES);
+
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+const _: () = assert!(
+    (COLUMNS.len() + CAPACITY * TEMPLATE.len()).div_ceil(BLOCK_BYTES)
+        + crate::xlsx::most(CAPACITY).div_ceil(BLOCK_BYTES)
+        <= BLOCKS as usize - DATA
+);
+/// MEDIDAS.xlsx in the root directory: a long name, which its extension needs,
+/// and the short one after it, whose checksum ties them together.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+const WORKBOOK_NAMES: [u8; 64] = {
+    let long = b"MEDIDAS.xlsx\0";
+    let short = b"MEDIDA~1XLS";
+    let mut entry = [0; 64];
+    // The first and last piece of the name, marked as one.
+    entry[0] = 0x41;
+    entry[11] = 0x0f;
+    let mut i = 0;
+    while i < long.len() {
+        // Characters 1 to 5, 6 to 11 and 12 to 13, of two bytes each.
+        entry[2 * i
+            + if i < 5 {
+                1
+            } else if i < 11 {
+                4
+            } else {
+                6
+            }] = long[i];
+        i += 1;
+    }
+    let mut sum = 0u8;
+    i = 0;
+    while i < short.len() {
+        sum = sum.rotate_right(1).wrapping_add(short[i]);
+        entry[32 + i] = short[i];
+        i += 1;
+    }
+    entry[13] = sum;
+    // Read-only, dated 1 January 1980.
+    entry[32 + 11] = 0x21;
+    entry[32 + 24] = 0x21;
+    entry
+};
+
+/// Write `number` over a field's digits, keeping its decimal mark.
+pub(crate) fn digits(field: &mut [u8], mut number: u32) {
+    for d in field.iter_mut().rev() {
+        if d.is_ascii_digit() {
+            *d = b'0' + (number % 10) as u8;
+            number /= 10;
+        }
+    }
+}
 
 pub struct Disk<'a> {
     sectors: Sectors<'a>,
@@ -235,6 +290,9 @@ pub struct Disk<'a> {
     /// The pace of the recording, as most rows show it: it is not saved.
     pub every: CsvInterval,
     size: usize,
+    /// The workbook, if it was asked for and there is something to put in it.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    book: Option<crate::xlsx::Book>,
 }
 
 impl<'a> Disk<'a> {
@@ -280,11 +338,32 @@ impl<'a> Disk<'a> {
                 .filter(|(count, _)| *count != 0)
                 .map_or_else(CsvInterval::default, |(_, every)| every),
             size: COLUMNS.len() + rows.iter().sum::<usize>() * TEMPLATE.len(),
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            book: None,
         }
     }
 
-    pub fn empty(&self) -> bool {
-        self.size == COLUMNS.len()
+    /// Offer the recording as a workbook too, which goes through it once more.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn with_workbook(mut self) -> Self {
+        self.book = crate::xlsx::Book::new(&self);
+        self
+    }
+
+    fn workbook_size(&self) -> usize {
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        return self.book.as_ref().map_or(0, |book| book.size());
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        0
+    }
+
+    /// Saved rows.
+    pub fn len(&self) -> usize {
+        self.rows.iter().sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Iterate only the committed prefixes already validated for USB export.
@@ -294,7 +373,7 @@ impl<'a> Disk<'a> {
         trace: crate::power_history::GraphTrace,
     ) -> impl Iterator<Item = (u32, u32)> + '_ {
         use crate::power_history::GraphTrace;
-        (0..self.rows.iter().sum::<usize>()).filter_map(move |n| {
+        (0..self.len()).filter_map(move |n| {
             let (time, mv, ma) = self.reading(n)?;
             let value = match trace {
                 GraphTrace::Power => mv * ma / 1000,
@@ -306,7 +385,7 @@ impl<'a> Disk<'a> {
     }
 
     /// Row `n`: elapsed seconds, millivolts and milliamps.
-    fn reading(&self, mut n: usize) -> Option<(u32, u32, u32)> {
+    pub(crate) fn reading(&self, mut n: usize) -> Option<(u32, u32, u32)> {
         let restarts = self.restarts.iter().filter(|row| **row <= n).count() as u32;
         for (i, count) in self.rows.iter().copied().enumerate() {
             if n >= count {
@@ -323,17 +402,12 @@ impl<'a> Disk<'a> {
     fn row(&self, n: usize) -> [u8; TEMPLATE.len()] {
         if let Some((time, mv, ma)) = self.reading(n) {
             let mut row = *TEMPLATE;
-            for (p, mut number) in [(0, time), (7, mv), (14, ma), (21, mv * ma / 1000)] {
+            for (p, number) in [(0, time), (7, mv), (14, ma), (21, mv * ma / 1000)] {
                 let end = match p {
                     21 => 29,
                     _ => p + 6,
                 };
-                for d in row[p..end].iter_mut().rev() {
-                    if *d != b',' {
-                        *d = b'0' + (number % 10) as u8;
-                        number /= 10;
-                    }
-                }
+                digits(&mut row[p..end], number);
             }
             return row;
         }
@@ -343,6 +417,10 @@ impl<'a> Disk<'a> {
     pub fn read(&self, lba: u32, b: &mut [u8; BLOCK_BYTES]) {
         b.fill(0);
         let sector = lba as usize;
+        // The clusters, of one sector each, count from 2: the CSV's and then the
+        // workbook's.
+        let csv = self.size.div_ceil(BLOCK_BYTES);
+        let last = 1 + csv + self.workbook_size().div_ceil(BLOCK_BYTES);
         if sector == 0 {
             b[..11].copy_from_slice(b"\xeb\x3c\x90MSDOS5.0");
             for (offset, number) in [
@@ -366,11 +444,10 @@ impl<'a> Disk<'a> {
             b[510..].copy_from_slice(&[0x55, 0xaa]);
         } else if sector < ROOT {
             let start = (sector - 1) % FAT * BLOCK_BYTES;
-            let last = 1 + self.size.div_ceil(BLOCK_BYTES);
             for cluster in 0..=last {
                 let value: u16 = if cluster == 0 {
                     0xff8
-                } else if cluster == 1 || cluster == last {
+                } else if cluster == 1 || cluster == 1 + csv || cluster == last {
                     0xfff
                 } else {
                     (cluster + 1) as u16
@@ -394,6 +471,17 @@ impl<'a> Disk<'a> {
             b[56] = 0x21;
             b[58] = 2;
             b[60..64].copy_from_slice(&(self.size as u32).to_le_bytes());
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if let Some(book) = &self.book {
+                b[64..128].copy_from_slice(&WORKBOOK_NAMES);
+                b[122..124].copy_from_slice(&(2 + csv as u16).to_le_bytes());
+                b[124..128].copy_from_slice(&(book.size() as u32).to_le_bytes());
+            }
+        } else if lba < BLOCKS && sector - DATA >= csv {
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if let Some(book) = &self.book {
+                book.read(self, (sector - DATA - csv) * BLOCK_BYTES, b);
+            }
         } else if lba < BLOCKS {
             let start = (sector - DATA) * BLOCK_BYTES;
             let end = (start + BLOCK_BYTES).min(self.size);

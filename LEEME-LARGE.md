@@ -2,6 +2,20 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Excel con gráficos
+
+- Al exportar por USB, junto a MEDIDAS.CSV aparece MEDIDAS.xlsx: la misma tabla y
+  tres gráficos ya hechos, de tensión, corriente y potencia según el tiempo.
+- Es solo otra forma de leer la grabación. El CSV no cambia, grabar funciona igual
+  y no se guarda nada más en el medidor: el archivo se genera mientras el PC lo lee.
+- Sirve también para las grabaciones ya guardadas.
+- Una grabación llena ocupa unos 620 KB. Copia el archivo al PC antes de abrirlo: la
+  unidad es de solo lectura. Los valores están en la hoja Medidas.
+- Con una sola fila los gráficos salen vacíos: hacen falta dos para trazar una línea.
+  Sin datos solo aparece el CSV.
+
+Funciona en un medidor real, con Excel 16.
+
 ## Avisos de límite
 
 - En STATS, la página LIMITS fija un máximo de tensión, corriente y potencia. De
@@ -554,9 +568,10 @@ se pueden leer las filas completas y la grabación no se reanuda sola.
 
 1. Detén la grabación y desconecta el medidor. Deja la salida vacía y pon
    OFF/PASS. Usa un cable de datos y un puerto USB de 5 V del ordenador.
-2. Conecta manteniendo **← + →**. Copia MEDIDAS.CSV desde la unidad de solo
-   lectura KWS CSV. En Excel usa delimitador punto y coma y configuración
-   regional de España. Expulsa la unidad y desconecta.
+2. Conecta manteniendo **← + →**. Copia MEDIDAS.CSV, o MEDIDAS.xlsx con gráficos,
+   desde la unidad de solo lectura KWS CSV. Para abrir el CSV en Excel usa
+   delimitador punto y coma y configuración regional de España. Expulsa la unidad
+   y desconecta.
 3. Solo si ya tienes copia y quieres borrar la sesión, vuelve a conectar
    manteniendo **OK + →**. Suelta ambos botones y, al ver la pregunta,
    mantén OK solo dos segundos. BACK cancela. Espera a CSV CLEARED.

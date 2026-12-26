@@ -71,7 +71,7 @@ fn csv(f: &Flash) -> String {
 fn excel_csv_has_real_time_and_matches_display_power() {
     let mut f = [[255; SECTOR]; SECTORS];
     let mut r = Recorder::default();
-    assert!(Disk::new(slices(&f)).empty());
+    assert!(Disk::new(slices(&f)).is_empty());
     r.toggle(555, CsvInterval::default(), slices(&f));
     sample(&mut r, &mut f, 600, 5096, 22);
     sample(&mut r, &mut f, 3554, 5002, 2);
@@ -334,7 +334,7 @@ fn saved_graph_survives_loss_of_recorder_and_ignores_invalid_first_row() {
     assert_eq!(f, before);
     f[0][12..16].fill(0xff);
     let broken = Disk::new(slices(&f));
-    assert!(broken.empty());
+    assert!(broken.is_empty());
     assert_eq!(broken.curve(GraphTrace::Power).next(), None);
 }
 

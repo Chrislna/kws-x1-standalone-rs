@@ -870,7 +870,7 @@ pub fn draw_csv_curve<D: Target>(
         HorizontalAlignment::Right,
         CYAN,
     );
-    if disk.empty() {
+    if disk.is_empty() {
         text(
             target,
             &BOLD,

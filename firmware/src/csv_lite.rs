@@ -194,11 +194,15 @@ pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, ready: bool) {
         return;
     }
     let disk = format::Disk::new(sectors());
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let disk = disk.with_workbook();
     if ready {
         notice(
             "USB CSV EXPORT",
-            if disk.empty() {
+            if disk.is_empty() {
                 "No CSV data"
+            } else if cfg!(feature = "instruments") {
+                "Copy CSV or XLSX to PC"
             } else {
                 "Copy MEDIDAS.CSV to PC"
             },
