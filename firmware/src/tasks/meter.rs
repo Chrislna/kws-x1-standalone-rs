@@ -517,9 +517,10 @@ pub async fn meter_task(
                 }
                 session.quick(read_ms, point, dips.active());
                 if fresh {
-                    let was = session.done;
-                    session.sample(read_ms, number, input.settings.lab, dips.active());
-                    if was != session.done {
+                    let was = (session.done, session.warnings);
+                    let config = session.in_use(input.settings.lab, input.lab.configuring());
+                    session.sample(read_ms, number, config, dips.active());
+                    if was != (session.done, session.warnings) {
                         dirty = true;
                         last_key = Instant::now();
                     }
@@ -803,6 +804,16 @@ pub async fn meter_task(
                         && now.as_millis().saturating_sub(session.since) < 4000))
             {
                 ui::lab::alert(canvas, input.settings.lab.pause);
+            }
+            // An editor keeps its key hints.
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if !input.editing()
+                && let Some(warning) = session.warning(
+                    now.as_millis(),
+                    matches!(view, View::Overview | View::Stats | View::Graph(None)),
+                )
+            {
+                ui::lab::limit_alert(canvas, warning);
             }
             #[cfg(not(feature = "charging-logs"))]
             csv.overlay(canvas, view == View::Overview, Instant::now().as_millis());

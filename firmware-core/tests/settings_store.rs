@@ -781,12 +781,16 @@ fn timer_mode_survives_reopening_and_a_new_sector() {
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 #[test]
 fn stats_settings_survive_reopening_and_a_new_sector() {
-    use firmware_core::lab::Config;
+    use firmware_core::lab::{Config, Limits};
     use firmware_core::settings::{NextBoot, Screen, Settings};
     use settings_store::Store;
 
     const CLAIM: u32 = 0x4b57_5354;
+    let mut limits = Limits::default();
+    limits.step(2, true);
+    limits.step(3, false);
     let lab = Config {
+        limits,
         end: 100,
         dim_to: 5,
         night: true,
@@ -801,10 +805,11 @@ fn stats_settings_survive_reopening_and_a_new_sector() {
     let mut settings = saved.unwrap();
     assert_eq!(settings, Settings::default());
 
+    // One record each for the settings and the limits.
     settings.lab = lab;
     let writes = flash::WRITES.load(Ordering::Relaxed);
     assert!(store.save(settings));
-    assert_eq!(flash::WRITES.load(Ordering::Relaxed), writes + 1);
+    assert_eq!(flash::WRITES.load(Ordering::Relaxed), writes + 2);
     assert_eq!(Store::open().1, Some(settings));
 
     let mut scan = settings;

@@ -38,10 +38,10 @@ pub use firmware_core::settings::SaveStatus as Status;
 
 /// Single-word records written for `Settings`, in write order: the settings
 /// word, each calibration field, FCP findings, AFC findings, timer mode, CSV
-/// interval and, in INSTRUMENTS, STATS' settings.
+/// interval and, in INSTRUMENTS, STATS' settings and limits.
 /// Legacy text-size words (tag 0x54) are ignored as unknown records.
 const SINGLES: usize = 5 + FIELDS + LAB;
-const LAB: usize = cfg!(all(feature = "instruments", not(feature = "charging-logs"))) as usize;
+const LAB: usize = 2 * cfg!(all(feature = "instruments", not(feature = "charging-logs"))) as usize;
 
 /// Encode every single-word record for `settings` in write order.
 fn single_records(settings: Settings) -> [u32; SINGLES] {
@@ -55,6 +55,7 @@ fn single_records(settings: Settings) -> [u32; SINGLES] {
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     {
         records[5 + FIELDS] = settings.lab.record();
+        records[6 + FIELDS] = settings.lab.limits.record();
     }
     records
 }
@@ -82,15 +83,20 @@ struct Records {
     csv: Option<CsvInterval>,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     lab: Option<firmware_core::lab::Config>,
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    limits: Option<firmware_core::lab::Limits>,
 }
 
 impl Records {
-    /// Take `word` if it is the record of STATS' settings, which only
+    /// Take `word` if it is a record of STATS' settings or limits, which only
     /// INSTRUMENTS reads.
     fn read_lab(&mut self, word: u32) -> bool {
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         if let Some(lab) = firmware_core::lab::Config::read(word) {
             self.lab = Some(lab);
+            return true;
+        } else if let Some(limits) = firmware_core::lab::Limits::read(word) {
+            self.limits = Some(limits);
             return true;
         }
         let _ = word;
@@ -99,7 +105,7 @@ impl Records {
 
     fn has_lab(&self) -> bool {
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-        return self.lab.is_some();
+        return self.lab.is_some() || self.limits.is_some();
         #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
         false
     }
@@ -131,7 +137,10 @@ impl Records {
             timer_mode: self.timer.unwrap_or_default(),
             csv_interval: self.csv.unwrap_or_default(),
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-            lab: self.lab.unwrap_or_default(),
+            lab: firmware_core::lab::Config {
+                limits: self.limits.unwrap_or_default(),
+                ..self.lab.unwrap_or_default()
+            },
             ..self.settings.unwrap_or_default()
         })
     }

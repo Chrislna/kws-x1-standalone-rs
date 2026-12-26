@@ -831,12 +831,23 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
             Panel::Events,
             Panel::Settings,
             Panel::Settings,
+            Panel::Limits,
+            Panel::Limits,
+            Panel::Events,
         ][P],
-        edit: [0, 0, 0, 3, 0, 0, 0, 0, 0, 6][P],
+        edit: [0, 0, 0, 3, 0, 0, 0, 0, 0, 6, 0, 2, 0][P],
+        // The first of the limits, before the voltage falls.
+        event: if P == 12 { 2 } else { 0 },
         ..Default::default()
     };
     let mut settings = Settings::default();
     settings.lab.night = P == 6;
+    if P >= 10 {
+        // 5.5 V, 1 A and 10 W.
+        for edit in [1, 1, 2, 2, 3, 3] {
+            settings.lab.limits.step(edit, true);
+        }
+    }
     for t in 0..=2500 {
         let ma = if P == 7 {
             if (2460..2472).contains(&t) { 22 } else { 700 }
@@ -923,6 +934,26 @@ fn analysis_interval(canvas: &mut Canvas) -> Result<()> {
             cursors: Some((&f, pos)),
         },
     );
+    Ok(())
+}
+#[cfg(feature = "instruments")]
+fn limit_notice<const P: usize>(canvas: &mut Canvas) -> Result<()> {
+    use firmware_core::lab::Warning;
+    overview(canvas)?;
+    // The longest text there is, and a usual one.
+    let warning = [
+        Warning {
+            trace: GraphTrace::Power,
+            limit: 140_000,
+            peak: 141_234,
+        },
+        Warning {
+            trace: GraphTrace::Voltage,
+            limit: 5500,
+            peak: 9012,
+        },
+    ][P];
+    ui::lab::limit_alert(canvas, warning);
     Ok(())
 }
 #[cfg(feature = "instruments")]
@@ -2004,6 +2035,16 @@ fn main() -> Result<()> {
         ("analytics_pause", lab_page::<7>),
         #[cfg(feature = "instruments")]
         ("analytics_interval", analysis_interval),
+        #[cfg(feature = "instruments")]
+        ("lab_limits", lab_page::<10>),
+        #[cfg(feature = "instruments")]
+        ("lab_limits_edit", lab_page::<11>),
+        #[cfg(feature = "instruments")]
+        ("lab_limits_event", lab_page::<12>),
+        #[cfg(feature = "instruments")]
+        ("limit_notice_long", limit_notice::<0>),
+        #[cfg(feature = "instruments")]
+        ("limit_notice", limit_notice::<1>),
         #[cfg(feature = "instruments")]
         ("lab_notice", lab_notice),
         #[cfg(feature = "instruments")]
@@ -3154,6 +3195,32 @@ mod tests {
         assert_eq!(bottom(csv_graph_long), "<> trace  30s/pt  BACK live");
         assert!(drawn_text(csv_graph_long, 1 << 2).contains("42h37m0s"));
         assert_eq!(bottom(csv_started), "REC CSV  30s");
+    }
+
+    #[cfg(feature = "instruments")]
+    #[test]
+    fn limits_show_their_values_events_and_a_warning_that_fits() {
+        let page = drawn_text(lab_page::<10>, 1 << 2);
+        for part in ["LIMITS", "Max volts", "5.5V", "1A", "10W", "Warnings"] {
+            assert!(page.contains(part), "{part}: {page}");
+        }
+        let event = drawn_text(lab_page::<12>, 1 << 2);
+        assert!(event.contains("OVER "), "{event}");
+        // The red line starts and ends in plain red: no text is cut.
+        for draw in [limit_notice::<0> as Draw, limit_notice::<1>] {
+            let mut canvas = Canvas::new();
+            draw(&mut canvas).unwrap();
+            for y in 119..135 {
+                let line = &canvas.0[y * 240..(y + 1) * 240];
+                assert!(
+                    line[..4]
+                        .iter()
+                        .chain(&line[232..])
+                        .all(|&c| c == Rgb565::RED)
+                );
+            }
+            assert!(canvas.0[119 * 240..].iter().any(|&c| c != Rgb565::RED));
+        }
     }
 
     #[cfg(feature = "instruments")]

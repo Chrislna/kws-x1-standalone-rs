@@ -2354,7 +2354,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
                 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
                 if !repeat || input.lab.panel == crate::lab::Panel::Events && input.lab.edit != 0 {
                     if input.lab.configuring() {
-                        input.settings.lab.step(input.lab.edit, forward);
+                        let lab = &mut input.settings.lab;
+                        match input.lab.panel {
+                            crate::lab::Panel::Limits => lab.limits.step(input.lab.edit, forward),
+                            _ => lab.step(input.lab.edit, forward),
+                        }
                     } else {
                         input.lab.step(forward, self.event_target);
                     }
@@ -2532,6 +2536,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Settings => {
                 input.lab.edit = input.settings.lab.after(input.lab.edit);
+                (page, None)
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            page @ Page::Open(Open::Dips) if input.lab.panel == crate::lab::Panel::Limits => {
+                input.lab.edit = (input.lab.edit + 1) % (crate::lab::Limits::ROWS.len() as u8 + 1);
                 (page, None)
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]

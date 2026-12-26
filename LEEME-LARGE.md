@@ -2,6 +2,28 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Avisos de límite
+
+- En STATS, la página LIMITS fija un máximo de tensión, corriente y potencia. De
+  fábrica están en OFF. Entra en STATS, pulsa OK y luego derecha cinco veces.
+  OK avanza de fila, las flechas cambian el valor y BACK sale. Se guardan al
+  salir de la edición.
+- Max volts admite 5,3, 5,5, 9,5, 12,6, 15,8, 21 y 29 V. Max amps, de 0,5 a 4 A de
+  medio en medio, 5 y 6 A. Max watts, 5, 10, 15, 20, 25, 30, 45, 60, 65, 100 y
+  140 W.
+- Al superar un límite sale una franja roja con el límite y el valor más alto, por
+  ejemplo OVER 5.5V  PEAK 5.620V, y la pantalla recupera el brillo. En Overview,
+  GRAPH en directo y STATS sigue hasta 5 s después de la última lectura por
+  encima. En las demás páginas dura 5 s, para no tapar la ayuda de los botones.
+  No sale mientras editas un ajuste.
+- **Solo avisa. No corta la salida ni cambia el contrato PD.**
+- EVENTS guarda cada aviso como OVER V, OVER A u OVER W, con el límite y el valor
+  más alto. Hacen falta 2 s sin superar el límite para que cuente uno nuevo.
+- Compara las lecturas promediadas, unas 10 por segundo. Un pico más corto puede no
+  avisar, aunque MIN/MAX sí lo recoge.
+
+Funciona en un medidor real.
+
 ## Intervalo del CSV a elegir
 
 - En SETTINGS, la fila CSV EVERY elige cada cuánto guarda una fila el CSV: 1, 3,
@@ -123,6 +145,8 @@ siguiente página de esta lista.
    100 por la desviación dividida por la media. Con media cero aparece --.
 3. MIN/MAX. OK alterna potencia, tensión y corriente absoluta. Uptime usa
    segundos desde el encendido y conserva el primer instante de cada extremo.
+4. LIMITS. Avisa al superar un máximo de tensión, corriente o potencia. Se explica
+   en Avisos de límite, al principio.
 
 STABILITY cuenta las lecturas promediadas, unas 10 por segundo. MIN/MAX
 cuenta además cada lectura rápida del sensor. Para una prueba a tensión estable,
@@ -262,7 +286,7 @@ En DIPS la pulsación larga reinicia solo el detector de caídas.
 - EVENTS guarda en RAM los últimos 16 eventos. Incluye caídas de tensión,
   saltos de corriente de al menos 100 mA hasta más de 100 mA agrupados en
   1,5 s, cambios de tensión de al menos 0,75 V estables unos 300 ms,
-  posible fin de carga y reanudación. Uptime es el tiempo desde el arranque.
+  límites superados, posible fin de carga y reanudación. Uptime es el tiempo desde el arranque.
   Pulsa OK, izquierda para ver eventos anteriores o derecha para volver a
   los recientes. Con AUTO, otro OK abre la curva congelada de V o A con el
   cursor A cerca del suceso. El histórico pierde resolución con el tiempo.

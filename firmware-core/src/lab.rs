@@ -33,6 +33,9 @@ pub struct Config {
     /// The backlight to dim to, in percent.
     pub dim_to: u16,
     pub night: bool,
+    /// Kept in a record of its own ([`Limits::record`]); [`Self::record`] leaves
+    /// it out.
+    pub limits: Limits,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -44,7 +47,70 @@ impl Default for Config {
             dim: 120,
             dim_to: 20,
             night: false,
+            limits: Limits([0; 3]),
         }
+    }
+}
+
+/// The highest power, voltage and current without a warning, in the order and
+/// units of [`GraphTrace`], 0 for no limit. A warning is all they do: nothing
+/// here switches the output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits([u32; 3]);
+/// Limits record: this tag in the top byte, then the position of each limit in
+/// its list, 4 bits each in the order of the page. The bits in between stay zero.
+const LIMITS_TAG: u32 = 0x4d;
+const LIMIT_BITS: usize = 4;
+impl Limits {
+    /// The page's rows, in the order they are edited.
+    pub const ROWS: [GraphTrace; 3] = [GraphTrace::Voltage, GraphTrace::Current, GraphTrace::Power];
+    /// What a limit can be. Saved by position: only ever add at the end.
+    pub const fn choices(trace: GraphTrace) -> &'static [u32] {
+        match trace {
+            GraphTrace::Voltage => &[0, 5300, 5500, 9500, 12_600, 15_800, 21_000, 29_000],
+            GraphTrace::Current => &[0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000],
+            GraphTrace::Power => &[
+                0, 5000, 10_000, 15_000, 20_000, 25_000, 30_000, 45_000, 60_000, 65_000, 100_000,
+                140_000,
+            ],
+        }
+    }
+    pub fn get(self, trace: GraphTrace) -> Option<u32> {
+        Some(self.0[trace as usize]).filter(|limit| *limit != 0)
+    }
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+    /// Change the limit at row `edit`, counted from 1.
+    pub fn step(&mut self, edit: u8, right: bool) {
+        if let Some(&trace) = Self::ROWS.get(usize::from(edit).wrapping_sub(1)) {
+            let limit = &mut self.0[trace as usize];
+            *limit = cycle(Self::choices(trace), *limit, right);
+        }
+    }
+    /// The flash record keeping these limits.
+    pub fn record(self) -> u32 {
+        let mut word = LIMITS_TAG << 24;
+        for (row, trace) in Self::ROWS.into_iter().enumerate() {
+            let limit = self.0[trace as usize];
+            let at = Self::choices(trace).iter().position(|v| *v == limit);
+            word |= (at.unwrap_or_default() as u32) << (row * LIMIT_BITS);
+        }
+        word
+    }
+    /// Unpack [`Self::record`]: `None` unless `word` is one.
+    pub fn read(word: u32) -> Option<Self> {
+        if word >> (Self::ROWS.len() * LIMIT_BITS)
+            != LIMITS_TAG << (24 - Self::ROWS.len() * LIMIT_BITS)
+        {
+            return None;
+        }
+        let mut limits = Self::default();
+        for (row, trace) in Self::ROWS.into_iter().enumerate() {
+            let at = word >> (row * LIMIT_BITS) & ((1 << LIMIT_BITS) - 1);
+            limits.0[trace as usize] = *Self::choices(trace).get(at as usize)?;
+        }
+        Some(limits)
     }
 }
 /// Settings record: this tag in the top byte, then the fields from the shifts
@@ -89,6 +155,7 @@ impl Config {
             dim_to: at(&DIM_TO, DIM_TO_SHIFT, PAUSE_SHIFT)?,
             pause: word >> PAUSE_SHIFT & 1 != 0,
             night: word >> NIGHT_SHIFT & 1 != 0,
+            limits: Limits::default(),
         })
     }
     /// Change the setting at row `edit`, counted from 1.
@@ -137,6 +204,7 @@ pub enum Panel {
     Energy,
     Events,
     Settings,
+    Limits,
     Extremes,
     Stability,
     Night,
@@ -177,7 +245,7 @@ impl Controls {
             use Panel::*;
             self.panel = cycle(
                 &[
-                    Dips, Session, Energy, Events, Settings, Extremes, Stability, Night,
+                    Dips, Session, Energy, Events, Settings, Limits, Extremes, Stability, Night,
                 ],
                 self.panel,
                 right,
@@ -198,9 +266,9 @@ impl Controls {
             .clamp(oldest, events.newest);
         }
     }
-    /// [`Config`] is being edited, by [`Config::step`].
+    /// [`Config`] is being edited, by [`Config::step`] or [`Limits::step`].
     pub fn configuring(&self) -> bool {
-        self.panel == Panel::Settings && self.edit != 0
+        matches!(self.panel, Panel::Settings | Panel::Limits) && self.edit != 0
     }
 }
 
@@ -213,10 +281,13 @@ pub enum Kind {
     Done,
     Resume,
     Interruption,
+    /// Over its limit, which "before" stores. Watts are in hundredths here.
+    Over(GraphTrace),
 }
 impl Kind {
     pub fn trace(self) -> GraphTrace {
         match self {
+            Self::Over(trace) => trace,
             Self::Dip | Self::Voltage => GraphTrace::Voltage,
             _ => GraphTrace::Current,
         }
@@ -303,6 +374,31 @@ impl Interruption {
     }
 }
 
+/// A warning ends once no reading was over the limit for this long: hovering
+/// around the limit stays one warning.
+const CALM: u64 = 2000;
+/// How long the warning stays on screen after the last reading over the limit,
+/// and on the pages it only visits, after the first one.
+const SHOWN: u64 = 5000;
+
+/// One limit's warning.
+#[derive(Clone, Copy, Debug, Default)]
+struct Watch {
+    on: bool,
+    /// The first and last reading over the limit, and the highest.
+    since: u64,
+    last: u64,
+    peak: u32,
+}
+
+/// What the warning on screen says, in the units of [`GraphTrace`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub trace: GraphTrace,
+    pub limit: u32,
+    pub peak: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Session {
     log: [Event; SLOTS],
@@ -335,6 +431,9 @@ pub struct Session {
     peak: u16,
     peak_at: u64,
     dipping: bool,
+    watches: [Watch; 3],
+    /// Warnings so far.
+    pub warnings: u16,
     pub frames: u16,
     pub fps: u16,
     frame_ms: u64,
@@ -377,6 +476,74 @@ impl Session {
             }
         }
         self.seen = true;
+    }
+    /// Compare a steady reading with the limits: a peak shorter than its average
+    /// shows in the extremes only. One record per warning, moved to its highest
+    /// reading so far.
+    fn check_limits(&mut self, ms: u64, sample: Sample) {
+        for trace in GraphTrace::ALL {
+            let Some(limit) = self.cfg.limits.get(trace) else {
+                continue;
+            };
+            let value = trace.value(sample);
+            let watch = &mut self.watches[trace as usize];
+            if value <= limit {
+                watch.on &= ms.saturating_sub(watch.last) < CALM;
+                continue;
+            }
+            watch.last = ms;
+            let stored = |value: u32| {
+                let scale = if trace == GraphTrace::Power { 10 } else { 1 };
+                u16::try_from(value / scale).unwrap_or(u16::MAX)
+            };
+            if !watch.on {
+                *watch = Watch {
+                    on: true,
+                    since: ms,
+                    last: ms,
+                    peak: value,
+                };
+                self.warnings = self.warnings.saturating_add(1);
+                self.add(ms, Kind::Over(trace), stored(value), stored(limit));
+            } else if value > watch.peak {
+                watch.peak = value;
+                if let Some(event) = self.log.iter_mut().find(|e| e.kind == Kind::Over(trace)) {
+                    event.value = stored(value);
+                    event.ms = ms;
+                }
+            }
+        }
+    }
+    /// A reading is over its limit, or was less than [`CALM`] ago.
+    pub fn over(&self) -> bool {
+        self.watches.iter().any(|watch| watch.on)
+    }
+    /// The newest warning to show. A page that needs its bottom line passes
+    /// `stay` false, and gets it back soon even while the reading stays over.
+    pub fn warning(&self, now: u64, stay: bool) -> Option<Warning> {
+        GraphTrace::ALL
+            .into_iter()
+            .map(|trace| (trace, self.watches[trace as usize]))
+            .filter(|(_, watch)| {
+                let from = if stay { watch.last } else { watch.since };
+                watch.since != 0 && now.saturating_sub(from) < SHOWN
+            })
+            .max_by_key(|(_, watch)| watch.since)
+            .and_then(|(trace, watch)| {
+                Some(Warning {
+                    trace,
+                    limit: self.cfg.limits.get(trace)?,
+                    peak: watch.peak,
+                })
+            })
+    }
+    /// `cfg` with the limits in use: while they are edited, the values passed on
+    /// the way must not warn.
+    pub fn in_use(&self, mut cfg: Config, editing: bool) -> Config {
+        if editing {
+            cfg.limits = self.cfg.limits;
+        }
+        cfg
     }
     pub fn event(&self, offset: u8) -> Option<Event> {
         (offset < self.count).then(|| self.log[offset as usize])
@@ -428,6 +595,11 @@ impl Session {
             self.above = 0;
             self.compared = 0;
         }
+        for trace in GraphTrace::ALL {
+            if self.cfg.limits.get(trace) != cfg.limits.get(trace) {
+                self.watches[trace as usize] = Watch::default();
+            }
+        }
         self.cfg = cfg;
         let old = self.last;
         self.last = s.map(|r| (ms, r));
@@ -439,6 +611,7 @@ impl Session {
             return;
         };
         self.observe(ms, r);
+        self.check_limits(ms, r);
         self.voltage.push(r.mv);
         if self.started == 0 {
             self.started = ms.max(1);

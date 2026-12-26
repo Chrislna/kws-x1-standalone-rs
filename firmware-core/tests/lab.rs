@@ -275,6 +275,202 @@ fn stats_settings_record_round_trips_and_rejects_other_words() {
         assert!(!firmware_core::calibration::Found::default().read(tag | other >> 8));
     }
 }
+/// Limits as the page sets them: this many steps right on each row.
+fn limits(steps: [usize; 3]) -> Limits {
+    let mut limits = Limits::default();
+    for (row, steps) in steps.into_iter().enumerate() {
+        for _ in 0..steps {
+            limits.step(row as u8 + 1, true);
+        }
+    }
+    limits
+}
+#[test]
+fn limits_record_round_trips_and_rejects_other_words() {
+    let all = Limits::ROWS.map(|trace| Limits::choices(trace).len());
+    for row in 0..3 {
+        for step in 0..all[row] {
+            let mut steps = [1; 3];
+            steps[row] = step;
+            let set = limits(steps);
+            let trace = Limits::ROWS[row];
+            let value = Limits::choices(trace)[step];
+            assert_eq!(set.get(trace), Some(value).filter(|v| *v != 0));
+            assert_eq!(Limits::read(set.record()), Some(set));
+            assert_eq!(Config::read(set.record()), None);
+            assert_eq!(Settings::decode(set.record()), None);
+        }
+        // A position past the end of its list.
+        let bad = 0x4d00_0000 | (all[row] as u32) << (4 * row);
+        assert_eq!(Limits::read(bad), None);
+    }
+    // A full turn comes back to no limit.
+    assert_eq!(limits(all), Limits::default());
+    assert!(!Limits::default().any() && limits([0, 0, 1]).any());
+    for bad in [0x4d00_1000, 0x4d80_0000, 0, u32::MAX] {
+        assert_eq!(Limits::read(bad), None);
+    }
+    assert_eq!(Limits::read(Config::default().record()), None);
+}
+#[test]
+fn a_limit_warns_once_per_excess_and_keeps_its_highest_reading() {
+    // 1 A.
+    let cfg = Config {
+        limits: limits([0, 2, 0]),
+        ..Config::default()
+    };
+    let mut s = Session::default();
+    let feed = |s: &mut Session, from: u64, to: u64, ma| {
+        for t in (from..=to).step_by(100) {
+            s.sample(t, Some(load(ma)), cfg, false);
+        }
+    };
+    // Exactly at the limit is not over it. The very first reading counts.
+    feed(&mut s, 100, 1000, 1000);
+    assert!(!s.over() && s.warnings == 0 && s.warning(1000, true).is_none());
+    feed(&mut s, 1100, 1200, 1050);
+    feed(&mut s, 1300, 1300, 1080);
+    let shown = Warning {
+        trace: GraphTrace::Current,
+        limit: 1000,
+        peak: 1080,
+    };
+    assert!(s.over() && s.warnings == 1);
+    assert_eq!(s.warning(1300, true), Some(shown));
+    let over = |s: &Session| {
+        let events = (0..s.count).filter_map(|i| s.event(i));
+        events
+            .filter(|e| e.kind == Kind::Over(GraphTrace::Current))
+            .map(|e| (e.ms, e.before, e.value))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(over(&s), [(1300, 1000, 1080)]);
+    // Hovering around the limit stays one warning.
+    for t in 0..10 {
+        feed(
+            &mut s,
+            1400 + t * 1000,
+            2300 + t * 1000,
+            990 + (t % 2) as u16 * 20,
+        );
+    }
+    assert_eq!((s.warnings, over(&s).len()), (1, 1));
+    // The last reading over the limit was at 11,300 ms.
+    feed(&mut s, 11_400, 13_200, 500);
+    assert!(s.over());
+    feed(&mut s, 13_300, 16_200, 500);
+    assert!(!s.over());
+    // It stays 5 s more, but leaves pages that need the line 5 s after it began.
+    assert_eq!(s.warning(16_299, true), Some(shown));
+    assert_eq!(s.warning(16_300, true), None);
+    assert_eq!(s.warning(6099, false), Some(shown));
+    assert_eq!(s.warning(6100, false), None);
+    // The next excess is a new one.
+    feed(&mut s, 16_300, 16_300, 1010);
+    assert_eq!(over(&s), [(16_300, 1000, 1010), (1300, 1000, 1080)]);
+    assert_eq!(s.warnings, 2);
+    // Gaps neither end nor repeat it.
+    s.sample(16_400, None, cfg, false);
+    feed(&mut s, 17_000, 17_000, 1010);
+    assert_eq!(s.warnings, 2);
+}
+#[test]
+fn each_quantity_has_its_own_limit_and_the_newest_shows() {
+    // 5.3 V, 1 A and 100 W.
+    let cfg = Config {
+        limits: limits([1, 2, 10]),
+        ..Config::default()
+    };
+    let mut s = Session::default();
+    let at = |mv: u16, ma: u16| Sample {
+        mv,
+        ma,
+        mw: u32::from(mv) * u32::from(ma) / 1000,
+    };
+    s.sample(100, Some(at(5400, 100)), cfg, false);
+    assert_eq!(s.warning(100, true).unwrap().trace, GraphTrace::Voltage);
+    s.sample(200, Some(at(5400, 1100)), cfg, false);
+    assert_eq!(s.warning(200, true).unwrap().trace, GraphTrace::Current);
+    // 110 W does not fit the event's 16 bits in mW.
+    s.sample(300, Some(at(20_000, 5500)), cfg, false);
+    let warning = s.warning(300, true).unwrap();
+    assert_eq!((warning.trace, warning.peak), (GraphTrace::Power, 110_000));
+    let event = (0..s.count)
+        .filter_map(|i| s.event(i))
+        .find(|e| e.kind == Kind::Over(GraphTrace::Power))
+        .unwrap();
+    assert_eq!((event.before, event.value), (10_000, 11_000));
+    assert_eq!(event.kind.trace(), GraphTrace::Power);
+    assert_eq!(s.warnings, 3);
+    // Without limits nothing warns.
+    s = Session::default();
+    s.sample(100, Some(at(28_000, 5000)), Config::default(), false);
+    assert!(!s.over() && s.warning(100, true).is_none());
+}
+#[test]
+fn limits_apply_once_their_editor_closes() {
+    let mut s = Session::default();
+    let old = Config::default();
+    s.sample(100, Some(load(2000)), old, false);
+    // Passing 0.5 A on the way to 3 A.
+    let editing = Config {
+        limits: limits([0, 1, 0]),
+        ..old
+    };
+    let config = s.in_use(editing, true);
+    assert_eq!(config, old);
+    s.sample(200, Some(load(2000)), config, false);
+    assert_eq!(s.warnings, 0);
+    s.sample(300, Some(load(2000)), s.in_use(editing, false), false);
+    assert_eq!((s.warnings, s.over()), (1, true));
+    // Raising the limit ends the warning at once.
+    let raised = Config {
+        limits: limits([0, 6, 0]),
+        ..old
+    };
+    s.sample(400, Some(load(2000)), raised, false);
+    assert!(!s.over() && s.warning(400, true).is_none());
+}
+#[test]
+fn the_limits_page_edits_its_three_rows() {
+    let mut n = Navigation::<false>::for_build(Page::Tabs(Tab::Stats), Settings::default());
+    let mut press = |key| {
+        let mut v = Input::default();
+        for b in [key, 0] {
+            for _ in 0..DEFAULT_THRESHOLD {
+                let (input, cmd) = n.update(b);
+                assert!(cmd.is_none());
+                v = input;
+            }
+        }
+        v
+    };
+    press(OK);
+    let mut v = Input::default();
+    for _ in 0..5 {
+        v = press(RIGHT);
+    }
+    assert_eq!((v.lab.panel, v.editing()), (Panel::Limits, false));
+    for (edit, trace) in (1..).zip(Limits::ROWS) {
+        v = press(OK);
+        assert_eq!((v.lab.edit, v.editing()), (edit, true));
+        v = press(LEFT);
+        let highest = Limits::choices(trace).last().copied();
+        assert_eq!(v.settings.lab.limits.get(trace), highest);
+    }
+    let set = v.settings;
+    v = press(OK);
+    assert_eq!((v.lab.edit, v.editing(), v.settings), (0, false, set));
+    // Only the limits changed.
+    let expected = Config {
+        limits: set.lab.limits,
+        ..Config::default()
+    };
+    assert_eq!(set.lab, expected);
+    press(OK);
+    assert!(!press(BACK).editing());
+    assert_eq!(press(RIGHT).lab.panel, Panel::Extremes);
+}
 #[test]
 fn stats_settings_are_saved_once_their_editor_closes() {
     let mut n = Navigation::<false>::for_build(Page::Tabs(Tab::Stats), Settings::default());
