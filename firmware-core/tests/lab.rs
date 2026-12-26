@@ -481,10 +481,10 @@ fn night_and_stats_do_not_change_settings_or_fire_commands() {
     let v = press(BACK);
     assert!(v.lab.night);
     assert_eq!(v.settings, Settings::default());
-    assert_eq!(night_pwm(1875, 1125, true), 93);
-    assert_eq!(night_pwm(1875, 1125, false), 187);
+    assert_eq!(night_pwm(500, 300, true), 25);
+    assert_eq!(night_pwm(500, 300, false), 50);
     // Night never brightens a screen set to 5%.
-    assert_eq!(night_pwm(1875, 93, false), 93);
+    assert_eq!(night_pwm(500, 25, false), 25);
     assert_eq!(warm(0), 0);
     assert_eq!(warm(0xf800), 0xf800);
 }

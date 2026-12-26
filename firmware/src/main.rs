@@ -593,9 +593,12 @@ fn stack_use() -> (u32, u32) {
 /// PH2 Func4 is TIMA_4_PWM7 (HC32 Datasheet Table 2-1): TimerA4 channel 7.
 const BACKLIGHT_FUNCTION: u8 = 4;
 const BACKLIGHT_CHANNEL: u8 = 7;
-/// TimerA4 counts PCLK1 / 256 (RM 21.5.4, set up by the HAL), so 1875 counts
-/// give 125 Hz at a 60 MHz PCLK1, 156 Hz at 75 MHz. Retained, hardware-tested.
-const BACKLIGHT_PERIOD: u16 = 1875;
+/// TimerA4 counts PCLK1 / 256 (RM 21.5.4, set up by the HAL), so 500 counts
+/// give 469 Hz at a 60 MHz PCLK1, 586 Hz at 75 MHz, and 5 counts a percent.
+/// Chosen, so that the dimmest levels flicker less than at the 1875 counts used
+/// before (125 or 156 Hz). The LED driver is not documented: a much shorter
+/// period risks pulses too short for it, now at least 85 µs at 5%.
+const BACKLIGHT_PERIOD: u16 = 500;
 
 /// Reset cause flags other than power-on, the reset pin and "multiple"
 /// (bits 2 to 13, `render::RESET_FLAGS`). Nothing clears the flags, so any

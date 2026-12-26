@@ -9,8 +9,11 @@ Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](
 - Con ese nivel, ni Dim after ni NIGHT suben el brillo: la pantalla sigue al 5 %.
 - Si vas a volver a una versión anterior, elige antes otro nivel. Las versiones
   sin este nivel no entienden ese ajuste y usan uno guardado antes.
+- La luz de la pantalla se enciende y apaga casi cuatro veces más rápido, unas
+  470 o 590 veces por segundo según el reloj del chip. Antes eran 125 o 156.
+  Así se nota menos el parpadeo con poco brillo. Los porcentajes no cambian.
 
-Comprobado solo en el ordenador, sin probar en un medidor.
+El nivel del 5 % y la frecuencia nueva funcionan en un medidor real.
 
 ## Sensor más rápido
 
