@@ -306,6 +306,9 @@ fn shortcuts<D: Target>(target: &mut D, page: ShortcutPage) {
             "CSV   OK + < ON GRAPH",
             [
                 ("< >", "Power / V / A"),
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                ("Hold OK", "To PC / erase"),
+                #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
                 ("BACK", "Live graph"),
                 ("REC", "See CSV EVERY"),
                 ("Power off", "Keeps CSV"),

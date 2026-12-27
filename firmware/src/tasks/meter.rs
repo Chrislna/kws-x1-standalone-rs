@@ -305,6 +305,10 @@ pub async fn meter_task(
             if input.csv_toggle != update.csv_toggle {
                 csv.toggle(now.as_millis(), update.settings.csv_interval);
             }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if input.csv_erase != update.csv_erase {
+                csv.erase(now.as_millis());
+            }
             #[cfg(feature = "charging-logs")]
             {
                 let enabled = update.settings.log_enabled;
@@ -392,6 +396,18 @@ pub async fn meter_task(
         }
         #[cfg(not(feature = "charging-logs"))]
         let reviewing = matches!(view, View::Graph(Some(button_logic::GraphFocus::Csv(_))));
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let reviewing = reviewing
+            || matches!(
+                view,
+                View::Graph(Some(
+                    button_logic::GraphFocus::Options(..) | button_logic::GraphFocus::Confirm(..)
+                ))
+            );
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if reviewing {
+            super::CSV_READY.store(csv.ready(), Ordering::Relaxed);
+        }
         #[cfg(not(feature = "charging-logs"))]
         let inspecting = matches!(
             view,
@@ -624,6 +640,12 @@ pub async fn meter_task(
             dirty |= view == View::Energy;
         }
 
+        // As above, before the next panel DMA.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        {
+            dirty |= csv.erase_step(Instant::now().as_millis()).await;
+        }
+
         if !cfg!(feature = "pd-only") {
             while let Ok(transaction) = dm_sniff::TRANSACTIONS.try_receive() {
                 passive_lines.decoded(&transaction);
@@ -795,6 +817,8 @@ pub async fn meter_task(
                     temperature,
                     #[cfg(not(feature = "charging-logs"))]
                     digits: &digits,
+                    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                    recording: csv.recording(),
                     ripple_reading: ripple_reading.as_ref(),
                     ripple_reference,
                     ripple_clock_hz,
@@ -904,6 +928,8 @@ struct FrameState<'a> {
     temperature: Option<i16>,
     #[cfg(not(feature = "charging-logs"))]
     digits: &'a ui::Digits,
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    recording: bool,
     ripple_reading: Option<&'a firmware_core::ripple::Reading>,
     ripple_reference: Option<u16>,
     ripple_clock_hz: Option<u32>,
@@ -999,6 +1025,13 @@ fn draw_view(
         #[cfg(not(feature = "charging-logs"))]
         View::Graph(Some(button_logic::GraphFocus::Csv(trace))) => {
             crate::csv_lite::draw_saved(canvas, header, trace);
+            None
+        }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        View::Graph(Some(
+            focus @ (button_logic::GraphFocus::Options(..) | button_logic::GraphFocus::Confirm(..)),
+        )) => {
+            crate::csv_lite::draw_options(canvas, header, focus, state.recording, input);
             None
         }
         View::Graph(focus) => {

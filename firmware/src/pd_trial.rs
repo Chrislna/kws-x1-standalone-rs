@@ -470,7 +470,9 @@ async fn restart(observation: &mut pd::Observation) {
 /// started over if it talks while nothing is acknowledged ([`port::overheard`]). That
 /// is enough to leave the cable test, and for a saved silent boot or PD scan. It is not
 /// for entering the cable test, which needs the power cycle, nor for a normal boot,
-/// where a source's own Hard Resets could repeat this forever. Returns only after a failure.
+/// where a source's own Hard Resets could repeat this forever. An export boot
+/// is asked for once and may be on a port without PD, so it goes ahead anyway. Returns
+/// only after a failure.
 async fn transition_to_default(observation: &mut pd::Observation, code: u8) {
     observation.phase = pd::Phase::Failed;
     observation.rx_error = code;
@@ -503,7 +505,10 @@ async fn transition_to_default(observation: &mut pd::Observation, code: u8) {
         }
         Timer::after(CONTROL_PERIOD).await;
     };
+    let export = cfg!(all(feature = "instruments", not(feature = "charging-logs")))
+        && input().settings.next_boot == NextBoot::ExportCsv;
     let started_over = timeout.is_none()
+        || export
         || (observation.cable_test
             || !matches!(
                 input().settings.next_boot,
@@ -514,6 +519,9 @@ async fn transition_to_default(observation: &mut pd::Observation, code: u8) {
         return;
     }
     if started_over {
+        // The reset must not cut a sensor transfer short.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let _bus = crate::bus::I2C3.lock().await;
         cortex_m::peripheral::SCB::sys_reset();
     }
     spr(observation).reset_timeout = timeout;

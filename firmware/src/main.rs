@@ -949,6 +949,10 @@ async fn main(spawner: Spawner) {
         requested => requested,
     };
     let cable_test_skipped = requested == NextBoot::CableTest && boot != NextBoot::CableTest;
+    // Once, as for the cable test.
+    let export = cfg!(all(feature = "instruments", not(feature = "charging-logs")))
+        && requested == NextBoot::ExportCsv
+        && cleared;
 
     let backlight_pwm;
     let line_adc;
@@ -1021,7 +1025,16 @@ async fn main(spawner: Spawner) {
                 break;
             }
         }
-        if logger_boot {
+        if export {
+            // As on a normal boot, at 5 V: a PC left without an answer after the
+            // restart's Hard Reset would send its own and cut the power again.
+            // The PD task runs on its interrupt executor beside the USB loop.
+            pd_task::STARTED.signal(pd_task::Startup {
+                boot,
+                cable_test_skipped,
+            });
+        }
+        if logger_boot || export {
             // Wait for the first INA226 average (~141 ms), as in the tested export.
             write_meter(ina226::CONFIGURATION, ina226::AVERAGED).await;
             const SETTLE_MS: u64 = 160;
@@ -1029,7 +1042,7 @@ async fn main(spawner: Spawner) {
             #[cfg(not(feature = "charging-logs"))]
             {
                 let ready = panel::init(backlight.1).await;
-                csv_lite::boot(clocks.hclk, &button_inputs, csv_clear, ready).await;
+                csv_lite::boot(clocks.hclk, &button_inputs, csv_clear, export, ready).await;
             }
             #[cfg(feature = "charging-logs")]
             {

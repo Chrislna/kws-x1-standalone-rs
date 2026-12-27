@@ -360,6 +360,47 @@ fn erase_requires_release_then_two_seconds_of_ok_alone() {
     }
 }
 
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[test]
+fn erasing_takes_only_its_own_sectors_one_at_a_time_and_frees_the_recorder() {
+    use firmware_core::csv_lite::{Erase, Eraser};
+    let mut f = [[255; SECTOR]; SECTORS];
+    // Another recorder's data in the second sector stays.
+    f[1][..8].copy_from_slice(b"FOREIGN!");
+    let mut eraser = Eraser::default();
+    assert!(!eraser.start(0, Status::Idle, slices(&f)) && !eraser.running());
+    let mut r = Recorder::default();
+    r.toggle(0, CsvInterval::Second1, slices(&f));
+    for second in 0..2000 {
+        sample(&mut r, &mut f, second * 1000, 5000, 100);
+    }
+    // Never while it records.
+    assert!(!eraser.start(5, r.status, slices(&f)));
+    assert_eq!(eraser.step(1_000_000, slices(&f)), None);
+    r.toggle(2_000_000, CsvInterval::Second1, slices(&f));
+    assert!(r.status == Status::Saved);
+    assert!(eraser.start(100, r.status, slices(&f)) && eraser.running());
+    let mut erased = vec![];
+    let mut now = 100;
+    while eraser.running() {
+        match eraser.step(now, slices(&f)) {
+            Some(Erase::Sector(i)) => {
+                f[i] = [255; SECTOR];
+                erased.push((now, i));
+            }
+            Some(Erase::Done) => assert!(!eraser.running()),
+            None => (),
+        }
+        now += 10;
+    }
+    assert_eq!(erased, [(100, 0), (200, 2)]);
+    assert_eq!(f[1][..8], *b"FOREIGN!");
+    assert!(csv(&f).lines().count() <= 1);
+    // What said there was one before now starts.
+    r.toggle(now, CsvInterval::Seconds3, slices(&f));
+    assert!(r.status == Status::Recording);
+}
+
 #[test]
 fn toggle_fires_once_only_after_half_a_second_without_changing_settings() {
     let mut nav = Navigation::<false>::for_build(Page::default(), Settings::default());

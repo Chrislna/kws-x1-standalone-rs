@@ -5,13 +5,20 @@ use crate::charging_log::{SECTOR, SECTORS, sector_free};
 use crate::settings::CsvInterval;
 
 pub type Sectors<'a> = [&'a [u8]; SECTORS];
-/// Clear boot only. Require a stable release before a fresh 2 s OK hold.
-#[derive(Default, Clone, Copy)]
+/// Require a stable release before a fresh 2 s OK hold, polled every 10 ms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Confirm {
     ticks: u16,
 }
 
 impl Confirm {
+    /// How far the hold is, in twelfths.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn swept(self) -> u8 {
+        const _: () = assert!(crate::buttons::RESET_STEPS == 12);
+        (self.ticks.saturating_sub(10) * 12 / 200) as u8
+    }
+
     pub fn poll(&mut self, mask: u8) -> Option<bool> {
         if self.ticks < 10 {
             self.ticks = if mask == 0 { self.ticks + 1 } else { 0 };
@@ -213,6 +220,58 @@ impl Recorder {
             self.status = Status::Full;
         }
     }
+}
+
+/// What to do next to erase a saved recording.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Erase {
+    Sector(usize),
+    Done,
+}
+
+/// Erases a saved recording a sector at a time: readings, keys and a PD session
+/// go on in between.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[derive(Default)]
+pub struct Eraser {
+    /// When the next sector is due.
+    due: Option<u64>,
+}
+
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+impl Eraser {
+    /// Between two sectors, each of which stops everything for up to 20 ms.
+    pub const PAUSE_MS: u64 = 100;
+
+    /// Take a confirmed request: true if there is a recording to erase, which a
+    /// running one is not.
+    pub fn start(&mut self, now: u64, status: Status, sectors: Sectors<'_>) -> bool {
+        let found = status != Status::Recording && saved(sectors).is_some();
+        self.due = found.then_some(now);
+        found
+    }
+
+    pub fn running(&self) -> bool {
+        self.due.is_some()
+    }
+
+    /// The next step once it is due. Only sectors with this recorder's header
+    /// are ever named; nothing else is.
+    pub fn step(&mut self, now: u64, sectors: Sectors<'_>) -> Option<Erase> {
+        if self.due.is_none_or(|due| now < due) {
+            return None;
+        }
+        let next = saved(sectors);
+        self.due = next.map(|_| now + Self::PAUSE_MS);
+        Some(next.map_or(Erase::Done, Erase::Sector))
+    }
+}
+
+/// The first sector of a saved recording, if there is one.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub fn saved(sectors: Sectors<'_>) -> Option<usize> {
+    (0..SECTORS).find(|&i| owned(sectors[i], i))
 }
 
 /// This build also exports the recording as a workbook ([`crate::xlsx`]).

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+use firmware_core::buttons::CsvAction;
 use firmware_core::buttons::LogFocus;
 
 #[cfg(not(feature = "charging-logs"))]
@@ -11,6 +13,80 @@ pub fn csv_notice<D: Target>(target: &mut D, title: &str, detail: &str) {
 pub fn csv_started<D: Target>(target: &mut D, every: firmware_core::settings::CsvInterval) {
     let message = Label::starting(b"REC CSV  ").push(every.label().as_bytes());
     draw_toast(target, message.as_str());
+}
+
+/// In place of the options below while it still records.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub fn csv_busy<D: Target>(target: &mut D, header: &Header<'_>) {
+    draw_header(target, header);
+    notice(target, "RECORDING NOW", "Stop it first with < + >", YELLOW);
+    hint(target, header, "BACK");
+}
+
+/// What to do with the saved recording.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub fn csv_options<D: Target>(target: &mut D, header: &Header<'_>, picked: CsvAction) {
+    draw_header(target, header);
+    text(
+        target,
+        &BOLD,
+        "SAVED RECORDING",
+        Point::new(LEFT, SETTINGS_BASELINE),
+        HorizontalAlignment::Left,
+        WHITE,
+    );
+    let rows = [
+        (CsvAction::Export, "EXPORT TO PC"),
+        (CsvAction::Erase, "ERASE"),
+    ];
+    for (i, (row, label)) in rows.into_iter().enumerate() {
+        menu_row(target, i, label, row == picked);
+    }
+    text(
+        target,
+        &PLAIN,
+        match picked {
+            CsvAction::Export => "Restarts as a USB drive",
+            CsvAction::Erase => "Makes room for a new one",
+        },
+        Point::new(LEFT, SETTINGS_BASELINE + 4 * SETTINGS_PITCH),
+        HorizontalAlignment::Left,
+        MUTED,
+    );
+    hint(target, header, "<> pick  OK open  BACK");
+}
+
+/// Whether to do it; `hold` is how far the answer is. An accepted export is
+/// `restarting` until the charger cuts the power or the meter resets.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub fn csv_confirm<D: Target>(
+    target: &mut D,
+    header: &Header<'_>,
+    action: CsvAction,
+    restarting: bool,
+    hold: u8,
+) {
+    draw_header(target, header);
+    if restarting {
+        notice(target, "RESTARTING TO USB", "If it stays, replug", CYAN);
+        hint(target, header, "BACK cancel");
+        return;
+    }
+    sweep(
+        target,
+        Rectangle::new(Point::new(4, 50), Size::new(232, 21)),
+        hold,
+    );
+    match action {
+        CsvAction::Export => notice(target, "EXPORT TO PC?", "On a PC port, output empty", CYAN),
+        CsvAction::Erase => notice(
+            target,
+            "ERASE THE RECORDING?",
+            "This cannot be undone",
+            ORANGE,
+        ),
+    }
+    hint(target, header, "hold OK 2s  BACK cancel");
 }
 
 /// `stalled`: recording is on but no readings arrive, so nothing is saved.
@@ -49,6 +125,30 @@ pub fn draw_recording_badge<D: Target>(target: &mut D, badge: &str) {
         Point::new(BADGE_RIGHT, TITLE_BASELINE),
         HorizontalAlignment::Right,
         ORANGE,
+    );
+}
+
+/// The `index`-th choice below a menu's title.
+fn menu_row<D: Target>(target: &mut D, index: usize, label: &str, picked: bool) {
+    let baseline = SETTINGS_BASELINE + (index as i32 + 1) * SETTINGS_PITCH;
+    if picked {
+        rounded_outline(
+            target,
+            Rectangle::new(
+                Point::new(4, baseline - 13),
+                Size::new(232, SETTINGS_ROW_HEIGHT),
+            ),
+            CORNER,
+            YELLOW,
+        );
+    }
+    text(
+        target,
+        &ROW,
+        label,
+        Point::new(LEFT + 14, baseline),
+        HorizontalAlignment::Left,
+        if picked { WHITE } else { MUTED },
     );
 }
 
@@ -114,26 +214,7 @@ pub fn draw_menu<D: Target>(
     .into_iter()
     .enumerate()
     {
-        let baseline = SETTINGS_BASELINE + (i as i32 + 1) * SETTINGS_PITCH;
-        if row == focus {
-            rounded_outline(
-                target,
-                Rectangle::new(
-                    Point::new(4, baseline - 13),
-                    Size::new(232, SETTINGS_ROW_HEIGHT),
-                ),
-                CORNER,
-                YELLOW,
-            );
-        }
-        text(
-            target,
-            &ROW,
-            label,
-            Point::new(LEFT + 14, baseline),
-            HorizontalAlignment::Left,
-            if row == focus { WHITE } else { MUTED },
-        );
+        menu_row(target, i, label, row == focus);
     }
     text(
         target,

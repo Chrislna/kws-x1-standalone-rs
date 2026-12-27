@@ -238,6 +238,7 @@ pub async fn button_task(
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         {
             navigation.event_target = super::EVENT_TARGET.lock(|shared| shared.get());
+            navigation.csv_ready = super::CSV_READY.load(Ordering::Relaxed);
         }
         let (input, command) =
             navigation.update(if restart_pending || switching { 0 } else { raw });
@@ -317,6 +318,13 @@ pub async fn button_task(
         } else {
             command
         };
+        // Only an export asks for this in passthrough, where there is no session
+        // to end. The reset must not cut a sensor transfer short.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if command == Some(firmware_core::buttons::PdCommand::Restart) && input.passthrough {
+            let _bus = crate::bus::I2C3.lock().await;
+            cortex_m::peripheral::SCB::sys_reset();
+        }
         // Coalesce preview steps, reserve room for Confirm/queries, and never
         // drop Restart; only mark QueryCable once the queue accepts it.
         if let Some(command) = command

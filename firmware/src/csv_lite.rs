@@ -1,5 +1,6 @@
 //! Lite recording runs only in the meter task. USB export and explicit
-//! clearing are separate boots, before any measurement or PD task starts.
+//! clearing are separate boots, before any measurement or PD task starts. The
+//! INSTRUMENTS build also clears in the meter task ([`Writer::erase`]).
 use crate::{
     bus::{I2C3, read_meter},
     flash, framebuffer, ina226, panel,
@@ -7,6 +8,8 @@ use crate::{
     ui,
 };
 use embassy_time::{Instant, Timer};
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+use firmware_core::{buttons::GraphFocus, settings::NextBoot};
 use firmware_core::{
     charging_log::SECTORS,
     csv_lite::{self as format, Recorder, Status},
@@ -37,6 +40,30 @@ pub fn draw_saved(
     ui::draw_csv_curve(canvas, header, &format::Disk::new(sectors()), trace);
 }
 
+/// The saved curve's options and their question, or why there are none.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+pub fn draw_options(
+    canvas: &mut Canvas<'_>,
+    header: &ui::Header<'_>,
+    focus: GraphFocus,
+    recording: bool,
+    input: &firmware_core::buttons::Input,
+) {
+    let (GraphFocus::Options(trace, action) | GraphFocus::Confirm(trace, action)) = focus else {
+        return;
+    };
+    if recording {
+        ui::logger::csv_busy(canvas, header);
+    } else if format::saved(sectors()).is_none() {
+        draw_saved(canvas, header, trace);
+    } else if let GraphFocus::Options(..) = focus {
+        ui::logger::csv_options(canvas, header, action);
+    } else {
+        let restarting = input.settings.next_boot == NextBoot::ExportCsv;
+        ui::logger::csv_confirm(canvas, header, action, restarting, input.reset_hold);
+    }
+}
+
 fn commit(index: usize, offset: usize, words: [u32; 2]) -> bool {
     if index >= SECTORS || !offset.is_multiple_of(8) || offset > flash::SECTOR - 8 {
         return false;
@@ -57,10 +84,23 @@ fn commit(index: usize, offset: usize, words: [u32; 2]) -> bool {
 pub struct Writer {
     recorder: Recorder,
     toast_until: u64,
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    eraser: format::Eraser,
+    /// What the toast says about erasing.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    message: Option<&'static str>,
 }
 
 impl Writer {
     pub fn toggle(&mut self, now: u64, every: firmware_core::settings::CsvInterval) {
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        {
+            // A recording started now would be erased with the old one.
+            if self.eraser.running() {
+                return;
+            }
+            self.message = None;
+        }
         self.recorder.toggle(now, every, sectors());
         self.toast_until = now + 2500;
     }
@@ -68,6 +108,51 @@ impl Writer {
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub fn recording(&self) -> bool {
         self.recorder.status == Status::Recording
+    }
+
+    /// There is a saved recording and nothing is using it.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn ready(&self) -> bool {
+        !self.recording() && !self.eraser.running() && format::saved(sectors()).is_some()
+    }
+
+    /// A confirmed request to erase the saved recording, never a running one.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn erase(&mut self, now: u64) {
+        if self.eraser.start(now, self.recorder.status, sectors()) {
+            self.say(now, "ERASING");
+        }
+    }
+
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn say(&mut self, now: u64, message: &'static str) {
+        self.message = Some(message);
+        self.toast_until = now + 4000;
+    }
+
+    /// Erase one sector if it is due. Call it with the panel idle. True when it
+    /// is over.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub async fn erase_step(&mut self, now: u64) -> bool {
+        let message = match self.eraser.step(now, sectors()) {
+            None => return false,
+            Some(format::Erase::Sector(i)) => {
+                // No I2C transaction may be suspended by the erase.
+                let _bus = I2C3.lock().await;
+                // One of the five in [START, END), checked just now.
+                if flash::erase_idle_sector(START + i * flash::SECTOR) {
+                    return false;
+                }
+                self.eraser = Default::default();
+                "ERASE FAILED"
+            }
+            Some(format::Erase::Done) => {
+                self.recorder = Recorder::default();
+                "RECORDING ERASED"
+            }
+        };
+        self.say(now, message);
+        true
     }
 
     pub async fn sample(&mut self, now: u64, mv: u32, ma: u32) -> bool {
@@ -86,6 +171,10 @@ impl Writer {
         if self.recorder.status == Status::Recording {
             return false;
         }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        {
+            self.message = None;
+        }
         self.toast_until = now + 4000;
         true
     }
@@ -94,6 +183,12 @@ impl Writer {
         let status = self.recorder.status;
         if status == Status::Recording {
             ui::logger::csv_recording(canvas, overview, self.recorder.stalled(now));
+        }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if now < self.toast_until
+            && let Some(message) = self.message
+        {
+            return ui::logger::draw_toast(canvas, message);
         }
         if now < self.toast_until {
             ui::logger::draw_toast(
@@ -113,9 +208,11 @@ impl Writer {
     }
 }
 
-async fn permitted() -> bool {
+/// An export asked from the `menu` works in either slider position: a PC that
+/// offers PD gets its session (`main`).
+async fn permitted(menu: bool) -> bool {
     let v = read_meter(ina226::BUS_VOLTAGE).await;
-    gpio::read_port(Port::C) & (1 << crate::MODE_SLIDER_PIN) != 0
+    (menu || gpio::read_port(Port::C) & (1 << crate::MODE_SLIDER_PIN) != 0)
         && v.map(ina226::bus_millivolts)
             .is_some_and(|mv| (4400..=5500).contains(&mv))
 }
@@ -154,7 +251,7 @@ async fn clear(pins: &[InputPin; 4]) {
                     if !format::owned(sectors()[i], i) {
                         continue;
                     }
-                    if !permitted().await {
+                    if !permitted(false).await {
                         notice("CLEAR STOPPED", "Need OFF/PASS and 5 V").await;
                         return;
                     }
@@ -185,10 +282,15 @@ async fn clear(pins: &[InputPin; 4]) {
     notice("CANCELLED", "Unplug meter").await;
 }
 
-pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, ready: bool) {
-    if !permitted().await {
+pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, menu: bool, ready: bool) {
+    if !permitted(menu).await {
         if ready {
-            notice("CSV BLOCKED", "Need OFF/PASS and 5 V").await;
+            let detail = if menu {
+                "Need 5 V. Unplug meter"
+            } else {
+                "Need OFF/PASS and 5 V"
+            };
+            notice("CSV BLOCKED", detail).await;
         }
         return;
     }
@@ -214,7 +316,7 @@ pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, ready: bool) {
         )
         .await;
     }
-    if permitted().await {
+    if permitted(menu).await {
         // SAFETY: exclusive export boot, USB pins are unclaimed.
         unsafe { crate::usb_export::run(hclk, disk) };
     }

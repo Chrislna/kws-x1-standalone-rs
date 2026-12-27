@@ -613,6 +613,50 @@ fn csv_curve(canvas: &mut Canvas, every: CsvInterval, last: u32) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "instruments")]
+const fn csv_action(erase: bool) -> firmware_core::buttons::CsvAction {
+    use firmware_core::buttons::CsvAction;
+    if erase {
+        CsvAction::Erase
+    } else {
+        CsvAction::Export
+    }
+}
+
+/// What to do with the saved recording.
+#[cfg(feature = "instruments")]
+fn csv_options<const ERASE: bool>(canvas: &mut Canvas) -> Result<()> {
+    let mut strip = Vec::new();
+    let header = tabs(Tab::Graph, Level::Page, false, &mut strip);
+    ui::logger::csv_options(canvas, &header, csv_action(ERASE));
+    Ok(())
+}
+
+/// The question, answered up to `HOLD` twelfths.
+#[cfg(feature = "instruments")]
+fn csv_confirm<const ERASE: bool, const HOLD: u8>(canvas: &mut Canvas) -> Result<()> {
+    let mut strip = Vec::new();
+    let header = tabs(Tab::Graph, Level::Page, false, &mut strip);
+    ui::logger::csv_confirm(canvas, &header, csv_action(ERASE), false, HOLD);
+    Ok(())
+}
+
+#[cfg(feature = "instruments")]
+fn csv_restarting(canvas: &mut Canvas) -> Result<()> {
+    let mut strip = Vec::new();
+    let header = tabs(Tab::Graph, Level::Page, false, &mut strip);
+    ui::logger::csv_confirm(canvas, &header, csv_action(false), true, 0);
+    Ok(())
+}
+
+#[cfg(feature = "instruments")]
+fn csv_busy(canvas: &mut Canvas) -> Result<()> {
+    let mut strip = Vec::new();
+    let header = tabs(Tab::Graph, Level::Page, false, &mut strip);
+    ui::logger::csv_busy(canvas, &header);
+    Ok(())
+}
+
 fn csv_started(canvas: &mut Canvas) -> Result<()> {
     csv_mark::<true, false>(canvas)?;
     ui::logger::csv_started(canvas, CsvInterval::Seconds30);
@@ -2040,6 +2084,18 @@ fn main() -> Result<()> {
         ("graph_3h", graph_three_hours),
         ("csv_graph", csv_graph),
         ("csv_graph_long", csv_graph_long),
+        #[cfg(feature = "instruments")]
+        ("csv_options", csv_options::<false>),
+        #[cfg(feature = "instruments")]
+        ("csv_options_erase", csv_options::<true>),
+        #[cfg(feature = "instruments")]
+        ("csv_export", csv_confirm::<false, 0>),
+        #[cfg(feature = "instruments")]
+        ("csv_export_restarting", csv_restarting),
+        #[cfg(feature = "instruments")]
+        ("csv_erase", csv_confirm::<true, 8>),
+        #[cfg(feature = "instruments")]
+        ("csv_busy", csv_busy),
         ("csv_started", csv_started),
         ("settings_csv_interval", settings_csv_interval),
         #[cfg(feature = "instruments")]
@@ -3257,8 +3313,22 @@ mod tests {
             let missing = bottom(settings_csv_auto::<0>);
             assert_eq!(missing, "OK done  set STATS End below");
         }
-        assert_eq!(bottom(csv_graph), "<> trace  3s/pt  BACK live");
-        assert_eq!(bottom(csv_graph_long), "<> trace  30s/pt  BACK live");
+        #[cfg(not(feature = "instruments"))]
+        {
+            assert_eq!(bottom(csv_graph), "<> trace  3s/pt  BACK live");
+            assert_eq!(bottom(csv_graph_long), "<> trace  30s/pt  BACK live");
+        }
+        #[cfg(feature = "instruments")]
+        {
+            assert_eq!(bottom(csv_graph), "<> 3s/pt  hold OK options");
+            assert_eq!(bottom(csv_graph_long), "<> 30s/pt  hold OK options");
+            assert_eq!(bottom(csv_options::<false>), "<> pick  OK open  BACK");
+            for asks in [csv_confirm::<false, 0>, csv_confirm::<true, 0>] {
+                assert_eq!(bottom(asks), "hold OK 2s  BACK cancel");
+            }
+            assert_eq!(bottom(csv_restarting), "BACK cancel");
+            assert_eq!(bottom(csv_busy), "BACK");
+        }
         assert!(drawn_text(csv_graph_long, 1 << 2).contains("42h37m0s"));
         assert_eq!(bottom(csv_started), "REC CSV  30s");
     }

@@ -160,9 +160,12 @@ pub unsafe extern "C" fn erase_sector(base: u32) -> u32 {
 /// Journal callers must establish ownership and retain a committed copy in
 /// the other sector. Run at boot or with I2C and the panel idle.
 pub fn erase_journal_sector(base: usize) -> bool {
-    if !SECTORS.contains(&base) {
-        return false;
-    }
+    SECTORS.contains(&base) && erase_idle_sector(base)
+}
+
+/// Erase the sector at `base`, which the caller fences to the sectors it may
+/// use, and keep the time. Run at boot or with I2C and the panel idle.
+pub fn erase_idle_sector(base: usize) -> bool {
     let erase: unsafe extern "C" fn(u32) -> u32 = core::hint::black_box(erase_sector);
     // SysTick coalesces masked interrupts. Measure erase time with the
     // independent core cycle counter so integration and protocol

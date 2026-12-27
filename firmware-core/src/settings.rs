@@ -200,13 +200,17 @@ pub enum NextBoot {
     /// The full scan's PD part: a normal session that also asks for the EPR
     /// offer, opening on the charger page; that boot clears it.
     ScanPd,
+    /// Offer the saved recording to a PC as a USB drive, beside a normal
+    /// session; that boot clears it. Only the INSTRUMENTS build asks for it;
+    /// elsewhere it is a normal boot.
+    ExportCsv,
 }
 
 impl NextBoot {
     /// Record values, by position; new values go last, so older records
     /// still decode. The last held Quick Charge with its 3.0 tab, which
     /// [`Screen`] now carries; it still reads as Quick Charge.
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Normal,
         Self::CableTest,
         Self::QuickCharge,
@@ -218,6 +222,7 @@ impl NextBoot {
         },
         Self::ScanPd,
         Self::QuickCharge,
+        Self::ExportCsv,
     ];
 
     /// PD stays silent in this boot's sink session.
@@ -227,7 +232,7 @@ impl NextBoot {
 
     /// The mode lasts one boot, which clears it before any task starts.
     fn one_boot(self) -> bool {
-        matches!(self, Self::CableTest | Self::ScanPd)
+        matches!(self, Self::CableTest | Self::ScanPd | Self::ExportCsv)
     }
 }
 

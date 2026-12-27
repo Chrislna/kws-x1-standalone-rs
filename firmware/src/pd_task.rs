@@ -132,6 +132,9 @@ pub async fn run(input: hc32f460_hal::exti::ExtiInput, pc13: InputPin, early: pd
             if startup.is_none() || observation.phase == pd::Phase::Guarded {
                 #[cfg(feature = "charging-logs")]
                 crate::logger::prepare_restart().await;
+                // The reset must not cut a sensor transfer short.
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                let _bus = I2C3.lock().await;
                 cortex_m::peripheral::SCB::sys_reset();
             }
         }

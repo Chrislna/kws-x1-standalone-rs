@@ -846,6 +846,8 @@ pub fn draw_scope<D: Target>(
                 | GraphFocus::History
                 | GraphFocus::Csv(_),
             ) => "",
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            Some(GraphFocus::Options(..) | GraphFocus::Confirm(..)) => "",
             #[cfg(feature = "charging-logs")]
             Some(GraphFocus::Trace) => "< > trace  OK time",
             #[cfg(feature = "charging-logs")]
@@ -951,9 +953,14 @@ pub fn draw_csv_curve<D: Target>(
         }
         previous = Some((t, point));
     }
-    let pace = Label::starting(b"<> trace  ")
+    let (before, after): (&[u8], &[u8]) = if cfg!(feature = "instruments") {
+        (b"<> ", b"/pt  hold OK options")
+    } else {
+        (b"<> trace  ", b"/pt  BACK live")
+    };
+    let pace = Label::starting(before)
         .push(disk.every.label().as_bytes())
-        .push(b"/pt  BACK live");
+        .push(after);
     hint(target, header, pace.as_str());
 }
 

@@ -107,6 +107,177 @@ fn shortcut_guide_wraps_and_never_acts_on_the_examples() {
     assert_eq!(press(&mut nav, LEFT | RIGHT, 600).csv_toggle, 1);
 }
 
+#[cfg(feature = "instruments")]
+mod saved_recording {
+    use super::*;
+    use firmware_core::settings::NextBoot;
+
+    const CURVE: Page = Page::Open(Open::Graph(GraphFocus::Csv(GraphTrace::Voltage)));
+    const fn options(action: CsvAction) -> Page {
+        Page::Open(Open::Graph(GraphFocus::Options(
+            GraphTrace::Voltage,
+            action,
+        )))
+    }
+    const fn asks(action: CsvAction) -> Page {
+        Page::Open(Open::Graph(GraphFocus::Confirm(
+            GraphTrace::Voltage,
+            action,
+        )))
+    }
+    fn open() -> Nav {
+        let mut nav = Nav::for_build(Page::Tabs(Tab::Graph), Settings::default());
+        nav.csv_ready = true;
+        press(&mut nav, OK | LEFT, 650);
+        assert_eq!(press(&mut nav, RIGHT, 0).page, CURVE);
+        nav
+    }
+    /// Hold `keys`; the last state and every command on the way.
+    fn hold(nav: &mut Nav, keys: u8, ms: u32) -> (Input, Vec<PdCommand>) {
+        let mut commands = vec![];
+        let mut last = Input::default();
+        for _ in 0..ms / POLL_MS {
+            let (input, command) = nav.update(keys);
+            last = input;
+            commands.extend(command);
+        }
+        (last, commands)
+    }
+    /// At the question for `action`, with every button released.
+    fn asked(action: CsvAction) -> Nav {
+        let mut nav = open();
+        // The hold that opens the options picks none, however long it lasts.
+        let (input, _) = hold(&mut nav, OK, 10_000);
+        assert_eq!(input.page, options(CsvAction::Export));
+        hold(&mut nav, 0, 200);
+        if action == CsvAction::Erase {
+            assert_eq!(press(&mut nav, RIGHT, 0).page, options(CsvAction::Erase));
+            assert_eq!(press(&mut nav, RIGHT, 0).page, options(CsvAction::Export));
+            assert_eq!(press(&mut nav, LEFT, 0).page, options(CsvAction::Erase));
+        }
+        assert_eq!(press(&mut nav, OK, 0).page, asks(action));
+        // The question waits for a clear release.
+        hold(&mut nav, 0, 200);
+        nav
+    }
+    fn untouched(input: Input) {
+        assert_eq!((input.csv_erase, input.csv_toggle), (0, 0));
+        assert_eq!((input.graph_reset, input.reset_hold), (0, 0));
+        assert_eq!(input.settings, Settings::default());
+    }
+
+    #[test]
+    fn only_a_fresh_full_hold_accepts_and_anything_else_returns_to_the_curve() {
+        for action in [CsvAction::Export, CsvAction::Erase] {
+            // Almost two seconds fill the bar; letting go goes back.
+            let mut nav = asked(action);
+            let (almost, commands) = hold(&mut nav, OK, 1_900);
+            assert_eq!((almost.page, almost.csv_erase), (asks(action), 0));
+            assert!(
+                (8..12).contains(&almost.reset_hold),
+                "{}",
+                almost.reset_hold
+            );
+            assert_eq!(commands, []);
+            let (left, _) = hold(&mut nav, 0, 200);
+            assert_eq!(left.page, CURVE);
+            untouched(left);
+            // Every other button goes back too, at once or during the hold, and
+            // does nothing else.
+            for keys in [
+                BACK,
+                LEFT,
+                RIGHT,
+                OK | BACK,
+                OK | LEFT,
+                OK | RIGHT,
+                LOG_CHORD,
+            ] {
+                for held in [0, 1_500] {
+                    let mut nav = asked(action);
+                    hold(&mut nav, OK, held);
+                    let (_, commands) = hold(&mut nav, keys, 3_000);
+                    let (end, _) = hold(&mut nav, 0, 200);
+                    assert_eq!((end.page, commands), (CURVE, vec![]), "{keys} {held}");
+                    untouched(end);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn erasing_is_asked_for_once() {
+        let mut nav = asked(CsvAction::Erase);
+        let (done, commands) = hold(&mut nav, OK, 9_000);
+        assert_eq!((done.page, done.csv_erase, commands), (CURVE, 1, vec![]));
+        let (end, _) = hold(&mut nav, 0, 200);
+        assert_eq!((end.page, end.csv_erase), (CURVE, 1));
+        assert_eq!(end.settings, Settings::default());
+        // A tap still leaves the curve.
+        assert_eq!(press(&mut nav, OK, 0).page, Page::Tabs(Tab::Graph));
+    }
+
+    #[test]
+    fn an_export_restarts_once_and_back_calls_it_off() {
+        let mut nav = asked(CsvAction::Export);
+        let (done, commands) = hold(&mut nav, OK, 9_000);
+        assert_eq!(commands, [PdCommand::Restart]);
+        assert_eq!((done.page, done.csv_erase), (asks(CsvAction::Export), 0));
+        assert_eq!(done.settings.next_boot, NextBoot::ExportCsv);
+        assert_eq!(done.settings.resume, None);
+        // Nothing asks again while it waits for the power to go.
+        for keys in [0, OK, 0] {
+            let (input, commands) = hold(&mut nav, keys, 4_000);
+            assert_eq!((input.page, input.reset_hold), (asks(CsvAction::Export), 0));
+            assert_eq!(input.settings.next_boot, NextBoot::ExportCsv);
+            assert_eq!(commands, []);
+        }
+        let (back, commands) = hold(&mut nav, BACK, 100);
+        assert_eq!((back.page, commands), (CURVE, vec![]));
+        assert_eq!(back.settings, Settings::default());
+    }
+
+    #[test]
+    fn options_ask_nothing_without_a_recording_and_back_climbs_one_level() {
+        let mut nav = open();
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        nav.csv_ready = false;
+        let (gone, commands) = hold(&mut nav, OK, 100);
+        assert_eq!(commands, []);
+        assert_eq!(gone.page, options(CsvAction::Export));
+        assert_eq!(hold(&mut nav, 0, 200).0.page, CURVE);
+        // A long press opens the question as a tap does, and does not answer it.
+        nav.csv_ready = true;
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        let (long, commands) = hold(&mut nav, OK, 5_000);
+        assert_eq!((long.page, commands), (asks(CsvAction::Export), vec![]));
+        hold(&mut nav, 0, 200);
+        assert_eq!(press(&mut nav, BACK, 0).page, CURVE);
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        assert_eq!(press(&mut nav, BACK, 0).page, CURVE);
+        assert_eq!(press(&mut nav, BACK, 0).page, Page::Tabs(Tab::Graph));
+        // From the options, the record chord stops what is running.
+        press(&mut nav, OK | LEFT, 650);
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        assert_eq!(press(&mut nav, LOG_CHORD, 650).csv_toggle, 1);
+    }
+
+    #[test]
+    fn the_export_request_lasts_one_boot_and_survives_the_restart() {
+        let mut settings = Settings::default();
+        settings.set_next_boot(NextBoot::ExportCsv, None);
+        let mut read = Settings::decode(settings.encode()).unwrap();
+        read.prepare_protocols();
+        assert_eq!(read.next_boot, NextBoot::ExportCsv);
+        assert!(!read.next_boot.silent());
+        read.finish_boot();
+        assert_eq!(read, Settings::default());
+    }
+}
 #[test]
 fn saved_curve_is_read_only_and_keeps_live_graph_controls_independent() {
     let graph = Page::Tabs(Tab::Graph);

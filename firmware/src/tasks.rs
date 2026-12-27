@@ -139,6 +139,10 @@ pub(super) static EVENT_TARGET: embassy_sync::blocking_mutex::Mutex<
     firmware_core::lab::Target::NONE,
 ));
 
+/// The saved recording can be exported or erased; kept while its curve is open.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+static CSV_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// When the button behind the last change on screen moved, for KEY-FRAME; 0 once taken.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 static KEY_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);

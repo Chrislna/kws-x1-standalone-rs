@@ -2,6 +2,42 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Exportar y borrar la grabación desde el medidor
+
+En GRAPH, mantén **OK + ←** para abrir la grabación guardada y luego mantén OK medio
+segundo. Salen dos opciones: las flechas eligen y OK abre. Cada una pide después
+mantener OK dos segundos, hasta que se llene la barra. BACK, una flecha o soltar antes
+de tiempo cancelan. Funciona con el interruptor en ON y en OFF.
+
+**EXPORT TO PC**
+
+- Conecta el medidor al ordenador con un cable de datos y deja la salida vacía. En ON
+  debe servir también un cable USB-C a C. En OFF hace falta uno que dé 5 V siempre, por
+  ejemplo de USB-A a C.
+- Al aceptar sale RESTARTING TO USB. El medidor se reinicia, a veces con un corte de
+  un par de segundos, y aparece en el ordenador la unidad KWS CSV con MEDIDAS.CSV y
+  MEDIDAS.xlsx.
+- Mientras exporta no mide. Para volver, expulsa la unidad y desenchúfalo.
+- Al reiniciar se pierde lo mismo que al desenchufarlo: la curva en directo y los
+  totales que no estén guardados.
+- Si se queda en RESTARTING TO USB, desenchufa y vuelve a enchufar al ordenador: al
+  encender exporta. BACK lo cancela.
+- CSV BLOCKED indica que no hay 5 V.
+
+**ERASE**
+
+- Al terminar sale RECORDING ERASED y ya puedes grabar otra. No se puede deshacer.
+- Solo borra la grabación. Los ajustes, los totales de ENERGY y la curva en directo se
+  conservan.
+- Con CSV EVERY en AUTO, la siguiente grabación empieza con la próxima carga que
+  conectes, no con la que ya esté en marcha.
+- Si sale ERASE FAILED, puede quedar una parte. Repite el borrado.
+
+Si está grabando, primero hay que parar con izquierda + derecha. Las formas anteriores,
+con botones al enchufar y el interruptor en OFF, siguen igual.
+
+Funciona en un medidor real.
+
 ## Aviso de sensor parado
 
 - Si falla la comunicación con el sensor de tensión y corriente, el medidor la cierra y
@@ -621,6 +657,9 @@ sectores con datos anteriores se respetan y reducen la capacidad. Al llenar
 el espacio se detiene la grabación. Una sesión guardada bloquea otra hasta
 que la borres. Cada fila se verifica por separado. Tras perder alimentación
 se pueden leer las filas completas y la grabación no se reanuda sola.
+
+Lo más cómodo es exportar y borrar desde GRAPH, como explica el primer apartado de
+esta guía. También se puede con botones al enchufar:
 
 1. Detén la grabación y desconecta el medidor. Deja la salida vacía y pon
    OFF/PASS. Usa un cable de datos y un puerto USB de 5 V del ordenador.

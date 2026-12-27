@@ -177,6 +177,10 @@ impl Page {
         if matches!(self, Self::Open(Open::Ripple(RippleFocus::Peak))) {
             return false;
         }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if matches!(self, Self::Open(Open::Graph(GraphFocus::Options(..)))) {
+            return false;
+        }
         !matches!(
             self,
             Self::Groups(_)
@@ -575,6 +579,19 @@ pub enum GraphFocus {
     History,
     #[cfg(not(feature = "charging-logs"))]
     Csv(GraphTrace),
+    /// What to do with the saved recording, picked over its curve.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    Options(GraphTrace, CsvAction),
+    /// Whether to do it.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    Confirm(GraphTrace, CsvAction),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CsvAction {
+    /// Restart as a USB drive.
+    Export,
+    Erase,
 }
 
 /// What Left/Right change on the open ripple tab, in OK's order.
@@ -1121,6 +1138,10 @@ pub struct Input {
     pub logs_clear: u8,
     /// Volatile toggle event. Never persist or auto-resume Lite recording.
     pub csv_toggle: u8,
+    /// Request counter: a confirmed hold asks the meter task to erase the
+    /// saved recording.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub csv_erase: u8,
     /// Snapshot request counter: the meter task saves the shown page when
     /// it changes.
     pub snapshot: u8,
@@ -1281,11 +1302,17 @@ pub struct Navigation<const LOGS: bool = true> {
     log_shortcut: u8,
     snapshot_shortcut: u8,
     help_chord: bool,
+    /// The answer so far to [`GraphFocus::Confirm`].
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    answer: crate::csv_lite::Confirm,
+    /// There is a saved recording and nothing is using it.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub csv_ready: bool,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub event_target: crate::lab::Target,
     // Separate the impersonated cable from a routine PD refresh.
     test_chord: u8,
-    release_after_scan: bool,
+    release_first: bool,
     #[cfg(not(feature = "charging-logs"))]
     csv_shortcut: u8,
     #[cfg(not(feature = "charging-logs"))]
@@ -1772,14 +1799,14 @@ impl<const LOGS: bool> Navigation<LOGS> {
 
     /// Do not treat the original hold across a power cycle as a new scan.
     pub fn after_charger_boot(&mut self, requested: NextBoot) {
-        self.release_after_scan = cfg!(feature = "pd-only")
+        self.release_first = cfg!(feature = "pd-only")
             && matches!(requested, NextBoot::ScanPd | NextBoot::CableTest);
     }
 
     /// Feed one sample; returns the input state and any PD session request.
     pub fn update(&mut self, raw_pressed: u8) -> (Input, Option<PdCommand>) {
-        if self.release_after_scan {
-            self.release_after_scan = raw_pressed != 0;
+        if self.release_first {
+            self.release_first = raw_pressed != 0;
             return (self.input, None);
         }
         if self.input.scan.is_cancelling_afc() {
@@ -1791,6 +1818,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
         if LOGS && page_before == Page::Settings(SettingsFocus::Logs(LogFocus::Confirm)) {
             self.confirm_log_clear(raw_pressed);
             return (self.input, None);
+        }
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if let Page::Open(Open::Graph(GraphFocus::Confirm(trace, action))) = page_before {
+            let command = self.confirm_csv(raw_pressed, trace, action);
+            return (self.input, command);
         }
         let (raw_pressed, test) = if cfg!(feature = "pd-only")
             && (self.test_chord != 0
@@ -1992,6 +2024,53 @@ impl<const LOGS: bool> Navigation<LOGS> {
         (self.input, command)
     }
 
+    /// Only a fresh hold of OK accepts: the one that opened the question must end
+    /// first. Another button or letting go early goes back to the curve.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn confirm_csv(&mut self, raw: u8, trace: GraphTrace, action: CsvAction) -> Option<PdCommand> {
+        let stable = self.debounce.update(raw, DEFAULT_THRESHOLD);
+        self.input.pressed = stable;
+        // Accepted, but the charger may not have restarted the meter.
+        let restarting = self.input.settings.next_boot == NextBoot::ExportCsv;
+        let answer = if stable & !OK != 0 {
+            Some(false)
+        } else if restarting {
+            None
+        } else {
+            self.answer.poll(stable)
+        };
+        self.input.reset_hold = if restarting { 0 } else { self.answer.swept() };
+        let accepted = answer?;
+        self.input.reset_hold = 0;
+        // Whatever is still held has done its part: it neither steps nor repeats
+        // on the next page.
+        self.debounce = Debounced::default();
+        self.release_first = true;
+        if restarting {
+            self.input.settings.set_next_boot(NextBoot::Normal, None);
+        }
+        if accepted && action == CsvAction::Export {
+            self.input.settings.set_next_boot(NextBoot::ExportCsv, None);
+            return Some(PdCommand::Restart);
+        }
+        if accepted {
+            self.input.csv_erase = self.input.csv_erase.wrapping_add(1);
+        }
+        self.input.page = Page::Open(Open::Graph(GraphFocus::Csv(trace)));
+        None
+    }
+
+    /// OK on the options: ask, if there is a recording to act on.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn pick_csv(&mut self, trace: GraphTrace, action: CsvAction) {
+        self.answer = Default::default();
+        self.input.page = Page::Open(Open::Graph(if self.csv_ready {
+            GraphFocus::Confirm(trace, action)
+        } else {
+            GraphFocus::Csv(trace)
+        }));
+    }
+
     fn confirm_log_clear(&mut self, raw: u8) {
         let stable = self.debounce.update(raw, DEFAULT_THRESHOLD);
         self.input.pressed = stable;
@@ -2078,6 +2157,15 @@ impl<const LOGS: bool> Navigation<LOGS> {
                     .get_or_insert(self.input.graph_window.resolve(self.auto_seconds));
                 self.input.cursors.a = self.input.cursors.a.min(self.history_limit);
                 self.input.page = Page::Open(Open::Graph(GraphFocus::History));
+            }
+            #[cfg(feature = "instruments")]
+            match focus {
+                GraphFocus::Csv(trace) => {
+                    let options = GraphFocus::Options(trace, CsvAction::Export);
+                    self.input.page = Page::Open(Open::Graph(options));
+                }
+                GraphFocus::Options(trace, action) => self.pick_csv(trace, action),
+                _ => {}
             }
             return Some(None);
         }
@@ -2210,6 +2298,10 @@ impl<const LOGS: bool> Navigation<LOGS> {
             return;
         }
         self.input.page = match self.input.page {
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            Page::Open(Open::Graph(GraphFocus::Options(trace, _))) => {
+                Page::Open(Open::Graph(GraphFocus::Csv(trace)))
+            }
             Page::Groups(Tab::Overview) => Page::Settings(SettingsFocus::default()),
             Page::Groups(_) | Page::Settings(SettingsFocus::Row(_)) => Page::default(),
             Page::Settings(focus) => Page::Settings(SettingsFocus::Row(focus.row())),
@@ -2409,6 +2501,16 @@ impl<const LOGS: bool> Navigation<LOGS> {
                 let index = all.iter().position(|t| t == trace).unwrap_or_default();
                 *trace = cycle(&all, index, forward);
             }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            Page::Open(Open::Graph(GraphFocus::Options(_, action))) => {
+                *action = match action {
+                    CsvAction::Export => CsvAction::Erase,
+                    CsvAction::Erase => CsvAction::Export,
+                };
+            }
+            // Its own keys answer it ([`Self::confirm_csv`]).
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            Page::Open(Open::Graph(GraphFocus::Confirm(..))) => {}
             #[cfg(not(feature = "charging-logs"))]
             Page::Open(Open::Graph(
                 focus @ (GraphFocus::History | GraphFocus::CursorA | GraphFocus::CursorB),
@@ -2506,6 +2608,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
     }
 
     fn ok(&mut self) -> Option<PdCommand> {
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if let Page::Open(Open::Graph(GraphFocus::Options(trace, action))) = self.input.page {
+            self.pick_csv(trace, action);
+            return None;
+        }
         let input = &mut self.input;
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         if input.page == Page::Open(Open::Graph(GraphFocus::CursorB)) {
