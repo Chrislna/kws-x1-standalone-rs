@@ -408,6 +408,25 @@ fn each_quantity_has_its_own_limit_and_the_newest_shows() {
     assert!(!s.over() && s.warning(100, true).is_none());
 }
 #[test]
+fn a_stopped_sensor_stays_on_its_page_and_visits_the_others() {
+    // At once, whenever it happened, then 3 s of every 10.
+    for since in [0, 1, 7_300, 86_400_000] {
+        for (after, visible) in [
+            (0, true),
+            (2_999, true),
+            (3_000, false),
+            (9_999, false),
+            (10_000, true),
+            (12_999, true),
+            (13_000, false),
+            (3_600_000, true),
+        ] {
+            assert!(lost_notice(since + after, since, true));
+            assert_eq!(lost_notice(since + after, since, false), visible, "{after}");
+        }
+    }
+}
+#[test]
 fn limits_apply_once_their_editor_closes() {
     let mut s = Session::default();
     let old = Config::default();

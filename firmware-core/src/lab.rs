@@ -438,6 +438,18 @@ const CALM: u64 = 2000;
 /// and on the pages it only visits, after the first one.
 const SHOWN: u64 = 5000;
 
+/// The notice that measuring stopped takes this much of every
+/// [`LOST_EVERY`] on the pages that need their bottom line.
+const LOST_SHOWN: u64 = 3000;
+const LOST_EVERY: u64 = 10_000;
+
+/// Whether to show now that measuring stopped at `since`. It lasts until the
+/// meter loses power, so only a page that can spare its bottom line passes
+/// `stay`: the others keep their key hints and the fault's details readable.
+pub const fn lost_notice(now: u64, since: u64, stay: bool) -> bool {
+    stay || now.saturating_sub(since) % LOST_EVERY < LOST_SHOWN
+}
+
 /// One limit's warning.
 #[derive(Clone, Copy, Debug, Default)]
 struct Watch {

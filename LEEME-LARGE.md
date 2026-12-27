@@ -2,6 +2,24 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Aviso de sensor parado
+
+- Si falla la comunicación con el sensor de tensión y corriente, el medidor la cierra y
+  no vuelve a medir hasta quedarse sin alimentación. Antes solo se notaba en que no
+  salían V ni A y en el punto rojo.
+- Ahora sale una franja roja, SENSOR STOPPED - REPLUG, y la pantalla recupera el brillo.
+  En Overview se queda fija. En las demás páginas sale 3 s de cada 10, para no tapar la
+  ayuda de los botones. No sale mientras editas un ajuste.
+- Mientras tanto no hay mAh, avisos de límite ni filas nuevas en el CSV. RIPPLE sigue
+  funcionando, porque usa otra entrada.
+- Para recuperarlo, quita toda la alimentación unos segundos y vuelve a conectar. Se
+  pierden los datos de esta sesión que no estén guardados. Si se repite, haz antes una
+  foto de la parte de INFO > SYSTEM que empieza por I2C FAULT o BUS LATCHED.
+- Solo avisa: no cambia cuándo se cierra el sensor.
+
+Funciona en un medidor real. La franja en sí solo se ha visto en el ordenador, porque el
+fallo no se puede provocar.
+
 ## Grabación automática del CSV
 
 - En SETTINGS, la fila CSV EVERY tiene cuatro valores más: AUTO 1s, AUTO 3s, AUTO 10s

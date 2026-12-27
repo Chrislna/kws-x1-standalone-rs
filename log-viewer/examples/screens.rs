@@ -956,6 +956,36 @@ fn limit_notice<const P: usize>(canvas: &mut Canvas) -> Result<()> {
     ui::lab::limit_alert(canvas, warning);
     Ok(())
 }
+/// The sensor bus closed: no readings and the red dot.
+#[cfg(feature = "instruments")]
+fn sensor_notice(canvas: &mut Canvas) -> Result<()> {
+    let mut strip = Vec::new();
+    let observation = Observation::new();
+    ui::draw_meter(
+        canvas,
+        &tabs(Tab::Overview, Level::Groups, true, &mut strip),
+        &Meter {
+            reading: None,
+            peaks: Peaks::default(),
+            protocol: identify(&Sources {
+                observation: &observation,
+                lines: None,
+                driven: None,
+                qc: QcStatus::Off,
+                findings: None,
+                scp: None,
+                vbus_mv: None,
+            }),
+            cc: None,
+            flipped: false,
+            alive: Rgb565::new(31, 0, 0),
+            pulses: 0,
+            reset_hold: 0,
+        },
+    );
+    ui::lab::sensor_alert(canvas);
+    Ok(())
+}
 #[cfg(feature = "instruments")]
 fn lab_notice(canvas: &mut Canvas) -> Result<()> {
     overview(canvas)?;
@@ -2070,6 +2100,8 @@ fn main() -> Result<()> {
         ("limit_notice_long", limit_notice::<0>),
         #[cfg(feature = "instruments")]
         ("limit_notice", limit_notice::<1>),
+        #[cfg(feature = "instruments")]
+        ("sensor_notice", sensor_notice),
         #[cfg(feature = "instruments")]
         ("lab_notice", lab_notice),
         #[cfg(feature = "instruments")]
@@ -3241,7 +3273,7 @@ mod tests {
         let event = drawn_text(lab_page::<12>, 1 << 2);
         assert!(event.contains("OVER "), "{event}");
         // The red line starts and ends in plain red: no text is cut.
-        for draw in [limit_notice::<0> as Draw, limit_notice::<1>] {
+        for draw in [limit_notice::<0> as Draw, limit_notice::<1>, sensor_notice] {
             let mut canvas = Canvas::new();
             draw(&mut canvas).unwrap();
             for y in 119..135 {

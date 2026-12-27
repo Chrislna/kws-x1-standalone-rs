@@ -362,26 +362,34 @@ fn table<D: Target>(
     }
     hint(target, header, help);
 }
-/// The bottom line while a reading is over its limit, and shortly after.
-pub fn limit_alert<D: Target>(target: &mut D, warning: Warning) {
+/// The bottom line in red, for what needs attention now.
+fn red_line<D: Target>(target: &mut D, message: &str) {
     fill(
         target,
         Rectangle::new(Point::new(0, 119), Size::new(240, 16)),
         Rgb565::RED,
     );
+    text(
+        target,
+        &BOLD,
+        message,
+        Point::new(LEFT, 132),
+        HorizontalAlignment::Left,
+        WHITE,
+    );
+}
+/// The sensor bus closed: no reading comes until the meter loses power.
+pub fn sensor_alert<D: Target>(target: &mut D) {
+    red_line(target, "SENSOR STOPPED - REPLUG");
+}
+/// The bottom line while a reading is over its limit, and shortly after.
+pub fn limit_alert<D: Target>(target: &mut D, warning: Warning) {
     let message = Label::starting(b"OVER ")
         .push(limit(warning.trace, warning.limit).as_str().as_bytes())
         .push(b"  PEAK ")
         .fixed(warning.peak, 3)
         .push(warning.trace.unit().as_bytes());
-    text(
-        target,
-        &BOLD,
-        message.as_str(),
-        Point::new(LEFT, 132),
-        HorizontalAlignment::Left,
-        WHITE,
-    );
+    red_line(target, message.as_str());
 }
 pub fn alert<D: Target>(target: &mut D, pause: bool) {
     target
