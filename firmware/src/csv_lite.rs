@@ -65,6 +65,11 @@ impl Writer {
         self.toast_until = now + 2500;
     }
 
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn recording(&self) -> bool {
+        self.recorder.status == Status::Recording
+    }
+
     pub async fn sample(&mut self, now: u64, mv: u32, ma: u32) -> bool {
         if self.recorder.status != Status::Recording {
             return false;

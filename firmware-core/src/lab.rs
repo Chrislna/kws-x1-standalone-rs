@@ -36,6 +36,9 @@ pub struct Config {
     /// Kept in a record of its own ([`Limits::record`]); [`Self::record`] leaves
     /// it out.
     pub limits: Limits,
+    /// A CSV recording starts and stops by itself, with the load ([`AutoCsv`]).
+    /// Kept in a record of its own too ([`Self::auto_record`]).
+    pub auto_csv: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -48,6 +51,7 @@ impl Default for Config {
             dim_to: 20,
             night: false,
             limits: Limits([0; 3]),
+            auto_csv: false,
         }
     }
 }
@@ -113,6 +117,50 @@ impl Limits {
         Some(limits)
     }
 }
+/// Automatic CSV record: this tag in the top byte and 1 in the lowest bit for on.
+const AUTO_TAG: u32 = 0x61;
+/// Starts a CSV recording when a load arrives, and stops it after the charge
+/// seems complete. One started or stopped by hand is left alone.
+#[derive(Default)]
+pub struct AutoCsv {
+    /// The load that is there was already seen: one recording for each.
+    load: bool,
+    /// The recording was started here.
+    running: bool,
+    /// When the current fell below [`Config::end`], and the last reading.
+    low: Option<u64>,
+    last: u64,
+}
+impl AutoCsv {
+    /// Take a steady reading at `ms`, with [`Session::armed`] and whether a
+    /// recording runs. True to start one, or to stop the one that runs.
+    pub fn step(
+        &mut self,
+        ms: u64,
+        ma: Option<u16>,
+        armed: bool,
+        recording: bool,
+        cfg: Config,
+    ) -> bool {
+        let load = cfg.auto_csv && armed;
+        let arrives = load && !self.load;
+        self.load = load;
+        self.running &= recording && cfg.auto_csv;
+        // Timed here and not by the session, which can be cleared meanwhile. As
+        // there, an outage says nothing about the charge.
+        if ma.is_none_or(|ma| ma >= cfg.end) || ms.saturating_sub(self.last) > 500 {
+            self.low = None;
+        }
+        self.last = ms;
+        let ended = ma.is_some_and(|ma| ma < cfg.end)
+            && ms - *self.low.get_or_insert(ms) >= u64::from(cfg.delay) * 1000;
+        let toggles = self.running && ended || arrives && !recording;
+        if toggles {
+            self.running = !recording;
+        }
+        toggles
+    }
+}
 /// Settings record: this tag in the top byte, then the fields from the shifts
 /// below up. The bits in between stay zero.
 const RECORD_TAG: u32 = 0x4c;
@@ -156,7 +204,16 @@ impl Config {
             pause: word >> PAUSE_SHIFT & 1 != 0,
             night: word >> NIGHT_SHIFT & 1 != 0,
             limits: Limits::default(),
+            auto_csv: false,
         })
+    }
+    /// The flash record keeping [`Self::auto_csv`].
+    pub fn auto_record(self) -> u32 {
+        AUTO_TAG << 24 | u32::from(self.auto_csv)
+    }
+    /// Unpack [`Self::auto_record`]: `None` unless `word` is one.
+    pub fn read_auto(word: u32) -> Option<bool> {
+        (word >> 1 == AUTO_TAG << 23).then_some(word & 1 != 0)
     }
     /// Change the setting at row `edit`, counted from 1.
     pub fn step(&mut self, edit: u8, right: bool) {

@@ -169,10 +169,19 @@ pub fn draw_settings_for<const LOGS: bool>(
                 if focus == SettingsFocus::CsvInterval {
                     value_frame(target, 154, baseline, height);
                 }
+                let value = settings.csv_interval.label();
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                let auto = Label::starting(b"AUTO ").push(value.as_bytes());
+                #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+                let value = if settings.lab.auto_csv {
+                    auto.as_str()
+                } else {
+                    value
+                };
                 text(
                     target,
                     row_font,
-                    settings.csv_interval.label(),
+                    value,
                     Point::new(193, baseline),
                     HorizontalAlignment::Center,
                     if selected { YELLOW } else { MUTED },
@@ -228,6 +237,11 @@ pub fn draw_settings_for<const LOGS: bool>(
         target,
         header,
         match focus {
+            // It goes by the same readings as the end of charge.
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            SettingsFocus::CsvInterval if settings.lab.auto_csv && settings.lab.end == 0 => {
+                "OK done  set STATS End below"
+            }
             #[cfg(not(feature = "charging-logs"))]
             SettingsFocus::CsvInterval => {
                 let seconds = firmware_core::csv_lite::CAPACITY as u32

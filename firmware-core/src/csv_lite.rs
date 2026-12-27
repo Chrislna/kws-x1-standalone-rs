@@ -1,4 +1,5 @@
-//! One manually armed session. Never erase on start, stop, export or power loss.
+//! One session, started by hand or, if the settings say so, by a load. Never
+//! erase on start, stop, export or power loss.
 //! Each slot ends with a separate commit word. Time is elapsed, not wall time.
 use crate::charging_log::{SECTOR, SECTORS, sector_free};
 use crate::settings::CsvInterval;

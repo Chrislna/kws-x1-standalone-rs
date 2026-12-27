@@ -226,6 +226,8 @@ pub async fn meter_task(
     let mut key_ms = None;
     #[cfg(not(feature = "charging-logs"))]
     let mut csv = crate::csv_lite::Writer::default();
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    let mut auto_csv = firmware_core::lab::AutoCsv::default();
     #[cfg(not(feature = "charging-logs"))]
     let mut graph_readout = power_history::GraphReadout::default();
     #[cfg(not(feature = "charging-logs"))]
@@ -523,6 +525,19 @@ pub async fn meter_task(
                     if was != (session.done, session.warnings) {
                         dirty = true;
                         last_key = Instant::now();
+                    }
+                    // Not for a value only passed on the way to another.
+                    if !input.editing()
+                        && auto_csv.step(
+                            read_ms,
+                            number.map(|reading| reading.ma),
+                            session.armed,
+                            csv.recording(),
+                            config,
+                        )
+                    {
+                        csv.toggle(read_ms, input.settings.csv_interval);
+                        dirty = true;
                     }
                 }
             }

@@ -529,7 +529,9 @@ Hold **Left + Right** for 0.5 s to start or stop recording. Look for red REC
 on Overview and a red mark on other screens. The first calibrated reading is
 saved, then the average of the readings since the last row, every 3 s or as
 **CSV EVERY** in Settings says: 1, 3, 10 or 30 s. A change applies to the next
-recording.
+recording. In the INSTRUMENTS build its **AUTO** values also start a recording
+after 5 s under load and stop it when the charge seems complete, by **End below**
+and **Low for** in STATS. They never replace a saved recording.
 Missing readings leave gaps in elapsed time. Yellow **NO DATA** on Overview, or
 a yellow mark elsewhere, means that readings stopped and nothing is being saved.
 The journal

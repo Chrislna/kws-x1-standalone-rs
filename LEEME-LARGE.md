@@ -2,6 +2,29 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Grabación automática del CSV
+
+- En SETTINGS, la fila CSV EVERY tiene cuatro valores más: AUTO 1s, AUTO 3s, AUTO 10s
+  y AUTO 30s. Con ellos la grabación empieza y para sola. De fábrica está apagada, y lo
+  que elijas se conserva al apagar.
+- Empieza tras 5 s seguidos de consumo, 40 mA o más con los ajustes de fábrica. Esos
+  primeros segundos no se guardan.
+- Para cuando el consumo baja de End below durante Low for, los mismos ajustes de STATS
+  que usa el aviso de fin de carga: 30 mA y 60 s de fábrica. Ese último rato sí queda
+  grabado.
+- Si tu móvil sigue pidiendo más de 30 mA al estar lleno, sube End below. Si hace pausas
+  de más de un minuto, sube Low for. Con End below en OFF no puede funcionar, y la última
+  línea de SETTINGS lo avisa.
+- **Nunca borra ni sustituye una grabación.** Si ya hay una guardada, al conectar algo
+  sale CSV SAVED - EXPORT FIRST y no graba.
+- Izquierda + derecha sigue funcionando. Lo que empiezas a mano no lo para, y lo que
+  paras a mano no lo vuelve a empezar con la misma carga.
+- Si el medidor se apaga o se reinicia a media carga, quedan las filas guardadas y la
+  grabación no continúa.
+- Una versión anterior ignora este ajuste y conserva los demás.
+
+Funciona en un medidor real.
+
 ## Resumen en el Excel
 
 - MEDIDAS.xlsx se abre por la hoja Resumen: duración, carga en mAh, energía en Wh,

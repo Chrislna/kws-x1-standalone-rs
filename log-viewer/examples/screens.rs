@@ -1836,6 +1836,27 @@ fn settings_csv_interval(canvas: &mut Canvas) -> Result<()> {
     Ok(())
 }
 
+/// CSV EVERY starting by itself; without an `END` of charge it cannot.
+#[cfg(feature = "instruments")]
+fn settings_csv_auto<const END: u16>(canvas: &mut Canvas) -> Result<()> {
+    let mut settings = Settings {
+        brightness: 4,
+        csv_interval: CsvInterval::Seconds30,
+        ..Settings::default()
+    };
+    settings.lab.auto_csv = true;
+    settings.lab.end = END;
+    ui::draw_settings_for::<false>(
+        canvas,
+        &Header::Settings,
+        settings,
+        SettingsFocus::CsvInterval,
+        settings_store::Status::Saved,
+        0,
+    );
+    Ok(())
+}
+
 /// Charging Logs menu with recording enabled.
 fn charging_logs(canvas: &mut Canvas) -> Result<()> {
     use firmware_core::buttons::LogFocus;
@@ -1991,6 +2012,10 @@ fn main() -> Result<()> {
         ("csv_graph_long", csv_graph_long),
         ("csv_started", csv_started),
         ("settings_csv_interval", settings_csv_interval),
+        #[cfg(feature = "instruments")]
+        ("settings_csv_auto", settings_csv_auto::<30>),
+        #[cfg(feature = "instruments")]
+        ("settings_csv_auto_no_end", settings_csv_auto::<0>),
         ("csv_no_data", csv_mark::<true, true>),
         ("csv_no_data_page", csv_mark::<false, true>),
         ("graph_auto_mixed", graph_auto_mixed),
@@ -3191,6 +3216,15 @@ mod tests {
         let menu = drawn_text(settings_csv_interval, 1 << 2);
         assert!(menu.contains("30s"), "{menu}");
         assert_eq!(bottom(settings_csv_interval), "OK done  lasts up to 42h37m");
+        #[cfg(feature = "instruments")]
+        {
+            let menu = drawn_text(settings_csv_auto::<30>, 1 << 2);
+            assert!(menu.contains("AUTO 30s"), "{menu}");
+            let lasts = bottom(settings_csv_auto::<30>);
+            assert_eq!(lasts, "OK done  lasts up to 42h37m");
+            let missing = bottom(settings_csv_auto::<0>);
+            assert_eq!(missing, "OK done  set STATS End below");
+        }
         assert_eq!(bottom(csv_graph), "<> trace  3s/pt  BACK live");
         assert_eq!(bottom(csv_graph_long), "<> trace  30s/pt  BACK live");
         assert!(drawn_text(csv_graph_long, 1 << 2).contains("42h37m0s"));

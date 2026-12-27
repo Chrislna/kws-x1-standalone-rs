@@ -719,8 +719,21 @@ impl Settings {
 
     pub fn step_csv_interval(&mut self, forward: bool) {
         let all = CsvInterval::ALL;
-        let step = if forward { 1 } else { all.len() - 1 };
-        self.csv_interval = all[(self.csv_interval as usize + step) % all.len()];
+        // Where the load can start a recording, the same intervals follow again
+        // with that on.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        {
+            let choices = 2 * all.len();
+            let at = self.csv_interval as usize + all.len() * usize::from(self.lab.auto_csv);
+            let at = (at + if forward { 1 } else { choices - 1 }) % choices;
+            self.csv_interval = all[at % all.len()];
+            self.lab.auto_csv = at >= all.len();
+        }
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        {
+            let step = if forward { 1 } else { all.len() - 1 };
+            self.csv_interval = all[(self.csv_interval as usize + step) % all.len()];
+        }
     }
 
     /// The other timer mode.

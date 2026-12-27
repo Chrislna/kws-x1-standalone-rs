@@ -794,6 +794,7 @@ fn stats_settings_survive_reopening_and_a_new_sector() {
         end: 100,
         dim_to: 5,
         night: true,
+        auto_csv: true,
         ..Config::default()
     };
     let _turn = flash_turn();
@@ -805,11 +806,11 @@ fn stats_settings_survive_reopening_and_a_new_sector() {
     let mut settings = saved.unwrap();
     assert_eq!(settings, Settings::default());
 
-    // One record each for the settings and the limits.
+    // One record each for the settings, the limits and the automatic CSV.
     settings.lab = lab;
     let writes = flash::WRITES.load(Ordering::Relaxed);
     assert!(store.save(settings));
-    assert_eq!(flash::WRITES.load(Ordering::Relaxed), writes + 2);
+    assert_eq!(flash::WRITES.load(Ordering::Relaxed), writes + 3);
     assert_eq!(Store::open().1, Some(settings));
 
     let mut scan = settings;
@@ -845,13 +846,14 @@ fn stats_settings_are_ignored_by_builds_without_them() {
         .into_iter()
         .find(|&base| flash::read(base) == 0x4b57_5354)
         .unwrap();
-    let slot = (base + 8..base + flash::SECTOR)
-        .step_by(8)
-        .find(|&slot| flash::read(slot) == flash::BLANK)
-        .unwrap();
-    let word = 0x4c02_4c93_u32;
-    assert!(flash::write(base, slot, &[word, !word]));
-    assert_eq!(Store::open().1, Some(settings));
+    for word in [0x4c02_4c93_u32, 0x4d00_0021, 0x6100_0001] {
+        let slot = (base + 8..base + flash::SECTOR)
+            .step_by(8)
+            .find(|&slot| flash::read(slot) == flash::BLANK)
+            .unwrap();
+        assert!(flash::write(base, slot, &[word, !word]));
+        assert_eq!(Store::open().1, Some(settings));
+    }
 }
 
 // The CSV interval has a record of its own, which sectors of older builds

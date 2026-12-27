@@ -435,9 +435,10 @@ another save. The settings page distinguishes full storage from write failure.
 Old settings decode with energy memory Off. The CSV interval has a companion
 record of its own (tag 0x63), 3 s without one. The `instruments` build keeps the
 settings of STATS, night mode included, in one more companion record (tag 0x4c)
-and its limits in another (tag 0x4d), saved when their editor closes. A limit only
-warns on screen; it never switches the output. Sectors without it use the defaults, and other
-builds skip it. Startup applies the saved brightness and night mode
+and its limits in another (tag 0x4d), saved when their editor closes. Whether a
+load starts the CSV by itself has one too (tag 0x61). A limit only warns on
+screen; it never switches the output. Sectors without these records use the
+defaults, and other builds skip them. Startup applies the saved brightness and night mode
 to PWM immediately rather than initializing PWM to 60% while the renderer
 assumes the saved level is already applied.
 
