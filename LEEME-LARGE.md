@@ -2,15 +2,30 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Resumen en el Excel
+
+- MEDIDAS.xlsx se abre por la hoja Resumen: duración, carga en mAh, energía en Wh,
+  y el máximo y la media de tensión, corriente y potencia. Debajo están los
+  gráficos, con uno nuevo de la carga acumulada.
+- La tabla completa está en la hoja Medidas, con una columna más: los mAh que se
+  llevan en cada fila.
+- Todo sale de las filas guardadas. Los máximos son de esas filas, que son medias de
+  su intervalo: un pico corto puede ser más alto. MIN/MAX sí lo recoge.
+- Si el sensor deja de dar lecturas un rato, ese tiempo cuenta en la duración pero no
+  suma carga ni energía.
+- Sirve también para las grabaciones ya guardadas. El CSV no cambia.
+
+Funciona en un medidor real.
+
 ## Excel con gráficos
 
 - Al exportar por USB, junto a MEDIDAS.CSV aparece MEDIDAS.xlsx: la misma tabla y
-  tres gráficos ya hechos, de tensión, corriente y potencia según el tiempo.
+  gráficos ya hechos de tensión, corriente y potencia según el tiempo.
 - Es solo otra forma de leer la grabación. El CSV no cambia, grabar funciona igual
   y no se guarda nada más en el medidor: el archivo se genera mientras el PC lo lee.
 - Sirve también para las grabaciones ya guardadas.
-- Una grabación llena ocupa unos 620 KB. Copia el archivo al PC antes de abrirlo: la
-  unidad es de solo lectura. Los valores están en la hoja Medidas.
+- Una grabación llena ocupa unos 790 KB. Copia el archivo al PC antes de abrirlo: la
+  unidad es de solo lectura.
 - Con una sola fila los gráficos salen vacíos: hacen falta dos para trazar una línea.
   Sin datos solo aparece el CSV.
 

@@ -543,7 +543,8 @@ Hold **Left + Right** while plugging into a 5 V PC data port. Copy
 The file uses a semicolon delimiter and decimal comma. Its columns are elapsed
 seconds, volts, absolute amps and watts (average volts times average amps).
 Excel can open it with Spanish locale. The INSTRUMENTS build also offers
-`MEDIDAS.xlsx`: the same rows with a chart each for volts, amps and watts.
+`MEDIDAS.xlsx`: a summary with the mAh, Wh, highest and average values and a
+chart each for volts, amps, watts and charge, and the same rows on a second sheet.
 
 To erase only the Lite session after copying it, use the same setup but hold
 **OK + Right** at plug-in. Release both, then hold OK alone for two seconds

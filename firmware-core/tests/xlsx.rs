@@ -185,19 +185,39 @@ fn well_formed(name: &str, xml: &str) {
     assert!(open.is_empty(), "{name}: {open:?}");
 }
 
-/// The four numbers of every row under the headings.
-fn cells(sheet: &str) -> Vec<[f64; 4]> {
-    let rows = sheet.split("<row>").skip(2);
+fn part<'a>(parts: &'a [(String, String)], name: &str) -> &'a str {
+    &parts.iter().find(|(part, _)| part == name).unwrap().1
+}
+
+/// The numbers of every row, from the first one.
+fn numbers(sheet: &str) -> Vec<Vec<f64>> {
+    let rows = sheet.split("<row>").skip(1);
     rows.map(|row| {
-        let mut values = row
-            .split("<v>")
+        row.split("<v>")
             .skip(1)
-            .map(|cell| cell.split('<').next().unwrap().parse().unwrap());
-        let row = core::array::from_fn(|_| values.next().unwrap());
-        assert!(values.next().is_none());
-        row
+            .map(|cell| cell.split('<').next().unwrap().parse().unwrap())
+            .collect()
     })
     .collect()
+}
+
+/// The five numbers of every reading, under the headings.
+fn cells(parts: &[(String, String)]) -> Vec<[f64; 5]> {
+    numbers(part(parts, "xl/worksheets/sheet2.xml"))
+        .into_iter()
+        .skip(1)
+        .map(|row| row.try_into().unwrap())
+        .collect()
+}
+
+/// Seconds, mAh, Wh, and the highest and average volts, amps and watts.
+fn summary(parts: &[(String, String)]) -> (f64, f64, f64, [[f64; 2]; 3]) {
+    let rows = numbers(part(parts, "xl/worksheets/sheet1.xml"));
+    let lengths: Vec<_> = rows.iter().map(Vec::len).collect();
+    assert_eq!(lengths, [1, 1, 1, 0, 2, 2, 2]);
+    let measure = |row: usize| [rows[row][0], rows[row][1]];
+    let seconds = (rows[0][0] * 86_400.0).round();
+    (seconds, rows[1][0], rows[2][0], [4, 5, 6].map(measure))
 }
 
 /// Export `flash`, keep the workbook as `name` and the drive beside it, and
@@ -220,21 +240,40 @@ fn export(flash: &Flash, name: &str) -> Vec<(String, String)> {
 
     // The same rows as in the CSV.
     let csv = String::from_utf8(files[0].1.clone()).unwrap();
-    let sheet = &parts[5].1;
-    let rows = cells(sheet);
+    let rows = cells(&parts);
     assert_eq!(rows.len(), csv.lines().count() - 1);
+    let (mut charge, mut energy) = (0.0, 0.0);
+    let mut before = None;
     for (line, row) in csv.lines().skip(1).zip(&rows) {
-        let mut numbers = line
+        let numbers: Vec<f64> = line
             .split(';')
-            .map(|number| number.replace(',', ".").parse::<f64>().unwrap());
-        assert!((numbers.next().unwrap() - row[0] * 86_400.0).abs() < 0.001);
-        assert_eq!(numbers.collect::<Vec<_>>(), row[1..]);
+            .map(|number| number.replace(',', ".").parse().unwrap())
+            .collect();
+        assert!((numbers[0] - row[0] * 86_400.0).abs() < 0.001);
+        assert_eq!(numbers[1..], row[1..4]);
+        // The totals follow from the rows as anyone would add them up.
+        let hours = (numbers[0] - before.unwrap_or(numbers[0]))
+            .min(f64::from(disk.every.seconds()))
+            / 3600.0;
+        before = Some(numbers[0]);
+        charge += numbers[2] * 1000.0 * hours;
+        energy += numbers[1] * numbers[2] * hours;
+        assert!((charge - row[4]).abs() < 0.0501, "{charge} {}", row[4]);
+    }
+    let (seconds, mah, wh, measures) = summary(&parts);
+    assert_eq!(Some(seconds), before);
+    assert!((mah - charge).abs() < 0.000_51 && (wh - energy).abs() < 0.000_51);
+    for (i, [highest, average]) in measures.into_iter().enumerate() {
+        let column = rows.iter().map(|row| row[i + 1]);
+        assert_eq!(highest, column.clone().fold(0.0, f64::max));
+        let mean = column.sum::<f64>() / rows.len() as f64;
+        assert!((average - mean).abs() < 0.000_51, "{average} {mean}");
     }
     parts
 }
 
 #[test]
-fn a_full_recording_becomes_a_workbook_with_three_charts() {
+fn a_full_recording_becomes_a_workbook_with_four_charts() {
     let flash = record(CAPACITY, CsvInterval::default(), charge);
     let parts = export(&flash, "full.xlsx");
     let size: usize = parts
@@ -247,27 +286,25 @@ fn a_full_recording_becomes_a_workbook_with_three_charts() {
         ("Voltaje (V)", 'B'),
         ("Corriente (A)", 'C'),
         ("Potencia (W)", 'D'),
+        ("Carga (mAh)", 'E'),
     ]
     .into_iter()
     .enumerate()
     {
-        let (name, xml) = &parts[9 + chart];
-        assert_eq!(*name, format!("xl/charts/chart{}.xml", chart + 1));
+        let file = format!("charts/chart{}.xml", chart + 1);
+        let xml = part(&parts, &format!("xl/{file}"));
         assert!(xml.contains(&format!("<a:t>{title}</a:t>")));
         assert!(xml.contains(&format!("<c:f>Medidas!$A$2:$A${last}</c:f>")));
         assert!(xml.contains(&format!("<c:f>Medidas!${column}$2:${column}${last}</c:f>")));
-        assert!(parts[5].1.contains(&format!("<t>{title}</t>")));
-        assert!(parts[7].1.contains(&format!("r:id=\"rId{}\"", chart + 1)));
-        assert!(
-            parts[8]
-                .1
-                .contains(&format!("../charts/chart{}.xml", chart + 1))
-        );
-        assert!(
-            parts[0]
-                .1
-                .contains(&format!("/xl/charts/chart{}.xml", chart + 1))
-        );
+        for sheet in ["sheet1", "sheet2"] {
+            let sheet = part(&parts, &format!("xl/worksheets/{sheet}.xml"));
+            assert!(sheet.contains(&format!("<t>{title}</t>")));
+        }
+        let drawing = part(&parts, "xl/drawings/drawing1.xml");
+        assert!(drawing.contains(&format!("r:id=\"rId{}\"", chart + 1)));
+        let links = part(&parts, "xl/drawings/_rels/drawing1.xml.rels");
+        assert!(links.contains(&format!("../{file}")));
+        assert!(part(&parts, "[Content_Types].xml").contains(&format!("/xl/{file}")));
     }
 }
 
@@ -275,15 +312,19 @@ fn a_full_recording_becomes_a_workbook_with_three_charts() {
 fn short_recordings_and_other_paces_export_too() {
     let one = record(1, CsvInterval::default(), |_| (5096, 22));
     let parts = export(&one, "one.xlsx");
-    assert_eq!(cells(&parts[5].1), [[0.0, 5.096, 0.022, 0.112]]);
+    assert_eq!(cells(&parts), [[0.0, 5.096, 0.022, 0.112, 0.0]]);
+    let measures = [[5.096; 2], [0.022; 2], [0.112; 2]];
+    assert_eq!(summary(&parts), (0.0, 0.0, 0.0, measures));
     // An axis needs some length, even for a single reading.
-    assert!(parts[9].1.contains("<c:max val=\"0.00001157\"/>"));
+    let chart = part(&parts, "xl/charts/chart1.xml");
+    assert!(chart.contains("<c:max val=\"0.00001157\"/>"));
 
     let hour = record(1201, CsvInterval::default(), charge);
     let parts = export(&hour, "hour.xlsx");
     // An hour long, with a mark every ten minutes.
-    assert!(parts[9].1.contains("<c:max val=\"0.04166667\"/>"));
-    assert!(parts[9].1.contains("<c:majorUnit val=\"0.00694444\"/>"));
+    let chart = part(&parts, "xl/charts/chart4.xml");
+    assert!(chart.contains("<c:max val=\"0.04166667\"/>"));
+    assert!(chart.contains("<c:majorUnit val=\"0.00694444\"/>"));
 
     for every in CsvInterval::ALL {
         export(
@@ -294,15 +335,58 @@ fn short_recordings_and_other_paces_export_too() {
 }
 
 #[test]
+fn an_hour_at_two_amps_is_two_amp_hours() {
+    for every in CsvInterval::ALL {
+        let rows = 3600 / usize::from(every.seconds()) + 1;
+        let parts = export(&record(rows, every, |_| (5000, 2000)), "steady.xlsx");
+        let measures = [[5.0; 2], [2.0; 2], [10.0; 2]];
+        assert_eq!(summary(&parts), (3600.0, 2000.0, 10.0, measures));
+        let rows = cells(&parts);
+        assert_eq!(rows[(rows.len() - 1) / 2][4], 1000.0);
+    }
+}
+
+#[test]
+fn the_most_a_recording_can_hold_still_fits_its_fields() {
+    let every = *CsvInterval::ALL.last().unwrap();
+    let parts = export(&record(CAPACITY, every, |_| (99_999, 32_767)), "most.xlsx");
+    let (seconds, charge, energy, measures) = summary(&parts);
+    assert_eq!(seconds, f64::from((CAPACITY as u32 - 1) * 30));
+    assert!(charge > 1_396_000.0 && energy > 139_000.0);
+    assert_eq!(measures[2], [3276.667; 2]);
+}
+
+#[test]
+fn time_without_readings_adds_no_charge() {
+    // One row every 3 s at 3 A, but nothing for almost a minute.
+    let mut flash = [[255; SECTOR]; SECTORS];
+    let mut recorder = Recorder::default();
+    recorder.toggle(0, CsvInterval::default(), slices(&flash));
+    for second in [0, 3, 6, 60, 63] {
+        recorder.sample(second * 1000, 5000, 3000, |sector, at, words| {
+            let slot = &mut flash[sector][at..at + 8];
+            slot[..4].copy_from_slice(&words[0].to_le_bytes());
+            slot[4..].copy_from_slice(&words[1].to_le_bytes());
+            true
+        });
+    }
+    let parts = export(&flash, "outage.xlsx");
+    let (seconds, charge, ..) = summary(&parts);
+    assert_eq!((seconds, charge), (63.0, 10.0));
+}
+
+#[test]
 fn any_piece_of_the_workbook_reads_the_same() {
     let flash = record(40, CsvInterval::default(), charge);
     let disk = Disk::new(slices(&flash));
     let book = Book::new(&disk).unwrap();
     let mut whole = vec![0; book.size()];
     book.read(&disk, 0, &mut whole);
-    for length in [1, 13, 64, 121, 512, 4096] {
-        // Start in odd places too, and go past the end.
-        for from in (0..whole.len()).step_by(length.max(97)) {
+    for length in [1, 13, 64, 150, 512, 4096] {
+        // Start in odd places too, go back and forth, and go past the end.
+        let starts: Vec<_> = (0..whole.len()).step_by(length.max(97)).collect();
+        let back = starts.iter().rev();
+        for from in starts.iter().zip(back).flat_map(|(a, b)| [*a, *b]) {
             let mut piece = vec![0xa5; length];
             book.read(&disk, from, &mut piece);
             let end = whole.len().min(from + length);

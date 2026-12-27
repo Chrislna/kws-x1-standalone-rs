@@ -1,32 +1,38 @@
-//! The saved CSV recording as an Excel workbook: a table and a chart each for
-//! volts, amps and watts. Nothing is stored: every read writes the bytes asked
-//! for again, from flash. An XLSX is a ZIP of XML files, which may be stored
+//! The saved CSV recording as an Excel workbook: a summary with a chart each for
+//! volts, amps, watts and the charge so far, and a sheet with every row. Nothing
+//! is stored: every read writes the bytes asked for again, from flash. An XLSX is a ZIP of XML files, which may be stored
 //! without compression, so all positions follow from the number of rows.
+use core::cell::Cell;
+
 use crate::csv_lite::{Disk, digits};
 
 /// Relationships in this order: the parts of the ZIP.
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 14] = [
     "[Content_Types].xml",
     "_rels/.rels",
     "xl/workbook.xml",
     "xl/_rels/workbook.xml.rels",
     "xl/styles.xml",
     "xl/worksheets/sheet1.xml",
+    "xl/worksheets/sheet2.xml",
     "xl/worksheets/_rels/sheet1.xml.rels",
     "xl/drawings/drawing1.xml",
     "xl/drawings/_rels/drawing1.xml.rels",
     "xl/charts/chart1.xml",
     "xl/charts/chart2.xml",
     "xl/charts/chart3.xml",
+    "xl/charts/chart4.xml",
 ];
-const SHEET: usize = 5;
-const CHARTS: usize = 9;
-/// The charts, top to bottom, which are also the columns from B: title and line
-/// color. The colors stay apart for color-blind readers too.
-const SERIES: [(&str, &str); 3] = [
+const SUMMARY: usize = 5;
+const SHEET: usize = 6;
+const CHARTS: usize = 10;
+/// The charts, which are also the columns from B: title and line color. The
+/// colors stay apart for color-blind readers too.
+const SERIES: [(&str, &str); 4] = [
     ("Voltaje (V)", "F2A600"),
     ("Corriente (A)", "257DE0"),
     ("Potencia (W)", "008A17"),
+    ("Carga (mAh)", "EE7FAC"),
 ];
 
 /// Control characters stand for what repeats or depends on the recording; see
@@ -39,6 +45,7 @@ const PARTS: [[&str; 3]; CHARTS + 1] = [
 <Override PartName=\"/xl/workbook.xml\" ContentType=\"\x0fspreadsheetml.sheet.main+xml\"/>\
 <Override PartName=\"/xl/styles.xml\" ContentType=\"\x0fspreadsheetml.styles+xml\"/>\
 <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"\x0fspreadsheetml.worksheet+xml\"/>\
+<Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"\x0fspreadsheetml.worksheet+xml\"/>\
 <Override PartName=\"/xl/drawings/drawing1.xml\" ContentType=\"\x0fdrawing+xml\"/>",
         "<Override PartName=\"/xl/charts/chart\x03.xml\" ContentType=\"\x0fdrawingml.chart+xml\"/>",
         "</Types>",
@@ -51,38 +58,56 @@ const PARTS: [[&str; 3]; CHARTS + 1] = [
     [
         "\x0e<workbook xmlns=\"\x01spreadsheetml/2006/main\" xmlns:r=\"\x02\">\
 <bookViews><workbookView/></bookViews>\
-<sheets><sheet name=\"Medidas\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+<sheets><sheet name=\"Resumen\" sheetId=\"1\" r:id=\"rId1\"/>\
+<sheet name=\"Medidas\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>",
         "",
         "",
     ],
     [
         "\x10<Relationship Id=\"rId1\" Type=\"\x02/worksheet\" Target=\"worksheets/sheet1.xml\"/>\
-<Relationship Id=\"rId2\" Type=\"\x02/styles\" Target=\"styles.xml\"/>",
+<Relationship Id=\"rId2\" Type=\"\x02/worksheet\" Target=\"worksheets/sheet2.xml\"/>\
+<Relationship Id=\"rId3\" Type=\"\x02/styles\" Target=\"styles.xml\"/>",
         "",
         "</Relationships>",
     ],
-    // Cell styles: 1 is elapsed time, 2 three decimals and 3 bold.
+    // Cell styles: 1 is elapsed time, 2 three decimals, 3 bold, 4 one decimal
+    // and 5 bold over a column of numbers.
     [
         "\x0e<styleSheet xmlns=\"\x01spreadsheetml/2006/main\">\
-<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"0.000\"/></numFmts>\
+<numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"0.000\"/>\
+<numFmt numFmtId=\"165\" formatCode=\"#,##0.0\"/></numFmts>\
 <fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font>\
 <font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\
 <fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill>\
 <fill><patternFill patternType=\"gray125\"/></fill></fills>\
 <borders count=\"1\"><border/></borders><cellStyleXfs count=\"1\"><xf/></cellStyleXfs>\
-<cellXfs count=\"4\"><xf/><xf numFmtId=\"46\" applyNumberFormat=\"1\"/>\
-<xf numFmtId=\"164\" applyNumberFormat=\"1\"/><xf fontId=\"1\" applyFont=\"1\"/></cellXfs></styleSheet>",
+<cellXfs count=\"6\"><xf/><xf numFmtId=\"46\" applyNumberFormat=\"1\"/>\
+<xf numFmtId=\"164\" applyNumberFormat=\"1\"/><xf fontId=\"1\" applyFont=\"1\"/>\
+<xf numFmtId=\"165\" applyNumberFormat=\"1\"/><xf fontId=\"1\" applyFont=\"1\" applyAlignment=\"1\">\
+<alignment horizontal=\"right\"/></xf></cellXfs></styleSheet>",
         "",
         "",
     ],
-    // The rows go before the tail.
+    // The summary: totals, and then the highest and average of each measure.
     [
         "\x0e<worksheet xmlns=\"\x01spreadsheetml/2006/main\" xmlns:r=\"\x02\"><sheetViews>\
-<sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>\
-</sheetView></sheetViews><cols><col min=\"1\" max=\"4\" width=\"14\" customWidth=\"1\"/></cols>\
-<sheetData><row><c s=\"3\" t=\"inlineStr\"><is><t>Tiempo</t></is></c>",
-        "<c s=\"3\" t=\"inlineStr\"><is><t>\x04</t></is></c>",
+<sheetView showGridLines=\"0\" tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>\
+<cols><col min=\"1\" max=\"3\" width=\"14\" customWidth=\"1\"/></cols><sheetData>\
+<row>\x16Duración\x17<c s=\"1\"><v>\x11</v></c></row>\
+<row>\x16Carga (mAh)\x17<c s=\"4\"><v>\x12</v></c></row>\
+<row>\x16Energía (Wh)\x17<c s=\"2\"><v>\x13</v></c></row>\
+<row><c/>\x19Máximo\x17\x19Media\x17</row>",
+        "<row>\x16\x04\x17<c s=\"2\"><v>\x14</v></c><c s=\"2\"><v>\x15</v></c></row>",
         "</sheetData><drawing r:id=\"rId1\"/></worksheet>",
+    ],
+    // The rows go before the tail.
+    [
+        "\x0e<worksheet xmlns=\"\x01spreadsheetml/2006/main\"><sheetViews>\
+<sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>\
+</sheetView></sheetViews><cols><col min=\"1\" max=\"5\" width=\"14\" customWidth=\"1\"/></cols>\
+<sheetData><row>\x19Tiempo\x17",
+        "\x19\x04\x17",
+        "</sheetData></worksheet>",
     ],
     [
         "\x10<Relationship Id=\"rId1\" Type=\"\x02/drawing\" Target=\"../drawings/drawing1.xml\"/>",
@@ -92,8 +117,8 @@ const PARTS: [[&str; 3]; CHARTS + 1] = [
     [
         "\x0e<xdr:wsDr xmlns:xdr=\"\x01drawingml/2006/spreadsheetDrawing\" \
 xmlns:a=\"\x01drawingml/2006/main\" xmlns:r=\"\x02\" xmlns:c=\"\x01drawingml/2006/chart\">",
-        "<xdr:oneCellAnchor><xdr:from><xdr:col>5</xdr:col><xdr:colOff>0</xdr:colOff>\
-<xdr:row>\x0c</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx=\"8640000\" cy=\"2880000\"/>\
+        "<xdr:oneCellAnchor><xdr:from><xdr:col>\x18</xdr:col><xdr:colOff>0</xdr:colOff>\
+<xdr:row>\x0c</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx=\"6400800\" cy=\"2667000\"/>\
 <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"\x03\" name=\"\x04\"/>\
 <xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
 <xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
@@ -133,12 +158,12 @@ xmlns:a=\"\x01drawingml/2006/main\" xmlns:r=\"\x02\" xmlns:c=\"\x01drawingml/200
 ];
 
 /// One reading. The width is fixed, so any row is found without the ones before.
-const ROW: &[u8; 121] = b"<row><c s=\"1\"><v>0.00000000</v></c><c s=\"2\"><v>00.000</v></c>\
-<c s=\"2\"><v>00.000</v></c><c s=\"2\"><v>0000.000</v></c></row>";
+const ROW: &[u8; 150] = b"<row><c s=\"1\"><v>0.00000000</v></c><c s=\"2\"><v>00.000</v></c>\
+<c s=\"2\"><v>00.000</v></c><c s=\"2\"><v>0000.000</v></c><c s=\"4\"><v>0000000.0</v></c></row>";
 /// Where its numbers are.
-const FIELDS: [(usize, usize); 4] = [(17, 27), (47, 53), (73, 79), (99, 107)];
+const FIELDS: [(usize, usize); 5] = [(17, 27), (47, 53), (73, 79), (99, 107), (127, 136)];
 /// More than everything but the rows takes.
-const FIXED: usize = 16 * 1024;
+const FIXED: usize = 20 * 1024;
 /// The most bytes a workbook of `rows` readings takes.
 pub const fn most(rows: usize) -> usize {
     rows * ROW.len() + FIXED
@@ -234,15 +259,35 @@ impl Out<'_> {
                     let zeros = number[2..].iter().take_while(|d| **d == b'0').count();
                     self.put(&number[2 + zeros..]);
                 }
-                0x08 | 0x0b => {
+                0x08 | 0x0b | 0x11 => {
                     let last = book.last.max(1);
                     let step = STEPS.into_iter().find(|step| last <= step * 8);
                     let marks = step.unwrap_or(STEPS[STEPS.len() - 1]);
-                    digits(&mut number, days(if code == 0x08 { last } else { marks }));
+                    let seconds = match code {
+                        0x08 => last,
+                        0x0b => marks,
+                        _ => book.last,
+                    };
+                    digits(&mut number, days(seconds));
                     self.put(&number);
                 }
-                // Each chart is 16 rows below the one before.
-                0x0c => self.put([&b"1"[..], b"17", b"33"][index]),
+                0x12..=0x15 => {
+                    let mut number = *b"0000000.000";
+                    let value = match code {
+                        0x12 => book.charge,
+                        0x13 => book.energy,
+                        0x14 => book.highest[index],
+                        _ => book.average[index],
+                    };
+                    digits(&mut number, value);
+                    self.put(&number);
+                }
+                // Two charts beside each other under the summary, and two more below.
+                0x0c => self.put(if index < 2 { b"8" } else { b"23" }),
+                0x18 => self.put(if index % 2 == 0 { b"0" } else { b"9" }),
+                0x16 => self.put(b"<c s=\"3\" t=\"inlineStr\"><is><t>"),
+                0x19 => self.put(b"<c s=\"5\" t=\"inlineStr\"><is><t>"),
+                0x17 => self.put(b"</t></is></c>"),
                 0x0e => self.put(b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"),
                 0x0f => self.put(b"application/vnd.openxmlformats-officedocument."),
                 _ => self.fill(
@@ -255,24 +300,77 @@ impl Out<'_> {
     }
 }
 
-/// What the ZIP says of each part before its bytes can be read.
+/// What the first rows add up to.
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    rows: usize,
+    /// Elapsed seconds of the last of them.
+    time: u32,
+    /// mA s and uW s.
+    charge: u64,
+    energy: u64,
+}
+
+impl Sums {
+    /// Add the next row. It is the average since the one before. After an outage
+    /// it only knows the last interval, `every` seconds, so the rest counts as
+    /// nothing. The first row is one reading, which took no time.
+    fn add(&mut self, (time, mv, ma): (u32, u32, u32), every: u32) {
+        if self.rows != 0 {
+            let seconds = u64::from(time.saturating_sub(self.time).min(every));
+            self.charge += u64::from(ma) * seconds;
+            self.energy += u64::from(mv * ma) * seconds;
+        }
+        self.rows += 1;
+        self.time = time;
+    }
+}
+
+/// What the ZIP says of each part before its bytes can be read, and what the
+/// summary says of the recording.
 pub struct Book {
     rows: u32,
     /// Elapsed seconds of the last row.
     last: u32,
+    /// Thousandths of a mAh and of a Wh.
+    charge: u32,
+    energy: u32,
+    /// Of mV, mA and mW. The charge has none.
+    highest: [u32; SERIES.len()],
+    average: [u32; SERIES.len()],
+    /// Up to the last row written, which is where the next read goes on.
+    sums: Cell<Sums>,
     /// Size and CRC-32.
     parts: [(usize, u32); NAMES.len()],
 }
 
 impl Book {
     /// `None` without readings: a chart of nothing is no valid workbook.
-    /// Goes through the whole recording once, about 0.6 MB.
+    /// Goes through the whole recording, and writes about 0.8 MB for its CRC.
     pub fn new(disk: &Disk<'_>) -> Option<Self> {
-        let rows = disk.len();
-        let (last, _, _) = disk.reading(rows.checked_sub(1)?)?;
+        let mut sums = Sums::default();
+        let mut highest = [0; SERIES.len()];
+        let mut totals = [0u64; SERIES.len()];
+        for reading in (0..disk.len()).map_while(|n| disk.reading(n)) {
+            sums.add(reading, disk.every.seconds().into());
+            let (_, mv, ma) = reading;
+            for (i, value) in [mv, ma, mv * ma / 1000].into_iter().enumerate() {
+                highest[i] = value.max(highest[i]);
+                totals[i] += u64::from(value);
+            }
+        }
+        if sums.rows == 0 {
+            return None;
+        }
+        let rows = sums.rows as u64;
         let mut book = Self {
             rows: rows as u32,
-            last,
+            last: sums.time,
+            charge: ((sums.charge * 5 + 9) / 18) as u32,
+            energy: ((sums.energy + 1_800_000) / 3_600_000) as u32,
+            highest,
+            average: totals.map(|total| ((total + rows / 2) / rows) as u32),
+            sums: Cell::default(),
             parts: [(0, 0); NAMES.len()],
         };
         for part in 0..NAMES.len() {
@@ -296,7 +394,9 @@ impl Book {
     fn part(&self, disk: &Disk<'_>, part: usize, out: &mut Out<'_>) {
         let [head, each, tail] = PARTS[part.min(CHARTS)];
         out.fill(head, self, part.saturating_sub(CHARTS));
-        for index in 0..SERIES.len() {
+        // The charge has its total in the summary, not a highest and an average.
+        let count = SERIES.len() - usize::from(part == SUMMARY);
+        for index in 0..count {
             out.fill(each, self, index);
         }
         if part == SHEET {
@@ -305,13 +405,38 @@ impl Book {
             // Straight to the first row wanted.
             let mut n = out.from.saturating_sub(out.at) / ROW.len();
             out.at += n * ROW.len();
-            while out.at < end && !(out.skips(ROW.len())) {
-                out.put(&row(disk, n));
+            while out.at < end && !out.skips(ROW.len()) {
+                out.put(&self.row(disk, n));
                 n += 1;
             }
             out.at = end;
         }
         out.fill(tail, self, 0);
+    }
+
+    fn row(&self, disk: &Disk<'_>, n: usize) -> [u8; ROW.len()] {
+        let mut row = *ROW;
+        let Some((time, mv, ma)) = disk.reading(n) else {
+            return row;
+        };
+        // A PC reads forward, so this seldom starts over.
+        let mut sums = self.sums.get();
+        if sums.rows > n + 1 {
+            sums = Sums::default();
+        }
+        while sums.rows <= n
+            && let Some(reading) = disk.reading(sums.rows)
+        {
+            sums.add(reading, disk.every.seconds().into());
+        }
+        self.sums.set(sums);
+        // Tenths of a mAh.
+        let charge = ((sums.charge + 180) / 360) as u32;
+        let numbers = [days(time), mv, ma, mv * ma / 1000, charge];
+        for ((from, to), number) in FIELDS.into_iter().zip(numbers) {
+            digits(&mut row[from..to], number);
+        }
+        row
     }
 
     /// Write the workbook's bytes from `from` on; the ones past its end stay as
@@ -365,15 +490,4 @@ impl Book {
         }
         out.words(&[NAMES[part].len() as u16, 0]);
     }
-}
-
-fn row(disk: &Disk<'_>, n: usize) -> [u8; ROW.len()] {
-    let mut row = *ROW;
-    if let Some((time, mv, ma)) = disk.reading(n) {
-        let numbers = [days(time), mv, ma, mv * ma / 1000];
-        for ((from, to), number) in FIELDS.into_iter().zip(numbers) {
-            digits(&mut row[from..to], number);
-        }
-    }
-    row
 }
