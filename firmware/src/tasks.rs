@@ -139,6 +139,10 @@ pub(super) static EVENT_TARGET: embassy_sync::blocking_mutex::Mutex<
     firmware_core::lab::Target::NONE,
 ));
 
+/// The mOhm measured before the meter, 0 for none; kept while its page is open.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+static CABLE: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(0);
+
 /// The saved recording can be exported or erased; kept while its curve is open.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 static CSV_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

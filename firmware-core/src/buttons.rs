@@ -1320,6 +1320,9 @@ pub struct Navigation<const LOGS: bool = true> {
     pub csv_ready: bool,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub event_target: crate::lab::Target,
+    /// The mOhm measured now ([`crate::lab::Droop::mohm`]), 0 for none.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub cable: u16,
     // Separate the impersonated cable from a routine PD refresh.
     test_chord: u8,
     release_first: bool,
@@ -2139,6 +2142,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
                 crate::lab::Panel::Dips => {}
                 crate::lab::Panel::Session | crate::lab::Panel::Energy => {
                     self.input.lab.reset = self.input.lab.reset.wrapping_add(1);
+                    return Some(None);
+                }
+                // The cable to compare the next ones with.
+                crate::lab::Panel::Cable if self.cable != 0 => {
+                    self.input.settings.lab.cable = self.cable;
                     return Some(None);
                 }
                 _ => return Some(None),

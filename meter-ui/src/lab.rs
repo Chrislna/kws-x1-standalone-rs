@@ -1,6 +1,6 @@
 //! Session and event pages. All display strings fit the 240 px panel.
 use super::*;
-use firmware_core::lab::{Controls, Kind, Limits, NAMES, Panel, Session, Warning};
+use firmware_core::lab::{Controls, Droop, Kind, Limits, NAMES, Panel, Session, Warning};
 use firmware_core::power_history::{Cursors, Frozen, GraphTrace};
 use firmware_core::settings::Settings;
 fn seconds(ms: u64) -> Label {
@@ -39,6 +39,7 @@ pub fn draw<D: Target>(
     let help;
     let rows = match c.panel {
         Panel::Dips => return,
+        Panel::Cable => return cable(target, header, &s.cable, cfg.cable),
         Panel::Session => {
             help = "< > pages  hold OK clear";
             let state = if cfg.end == 0 {
@@ -287,6 +288,51 @@ pub fn draw<D: Target>(
         _ => Some(0),
     };
     table(target, header, rows, active, VALUE_WIDTH, help);
+}
+
+/// The resistance before the meter, beside the one saved to compare with.
+#[inline(never)]
+fn cable<D: Target>(target: &mut D, header: &Header<'_>, now: &Droop, saved: u16) {
+    let ohms = |mohm: u16| Label::number(mohm.into(), 0).push(b"mOhm");
+    let known = now.mohm();
+    let fit = now.fit();
+    let rows = [
+        (
+            "CABLE",
+            match (known, fit) {
+                (Some(mohm), _) => ohms(mohm),
+                (None, Some(_)) => Label::starting(b"UNCLEAR"),
+                (None, None) => Label::starting(b"VARY LOAD"),
+            },
+        ),
+        (
+            "At 3A",
+            known.map_or_else(missing, |mohm| {
+                Label::starting(b"-")
+                    .fixed(u32::from(mohm) * 3, 3)
+                    .push(b"V")
+            }),
+        ),
+        (
+            "Load",
+            Label::new()
+                .hundredths(now.load[0].into())
+                .push(b"-")
+                .hundredths(now.load[1].into())
+                .push(b"A"),
+        ),
+        (
+            "Fit",
+            fit.map_or_else(missing, |(_, fit)| Label::number(fit, 1).push(b"%")),
+        ),
+        ("Saved", if saved == 0 { missing() } else { ohms(saved) }),
+    ];
+    let help = if known.is_some() {
+        "< > pages  hold OK save"
+    } else {
+        "< > pages  BACK exit"
+    };
+    table(target, header, rows, Some(0), VALUE_WIDTH, help);
 }
 
 /// What the saved recording adds up to, as in its workbook.

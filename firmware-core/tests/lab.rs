@@ -768,6 +768,7 @@ fn night_changes_only_its_own_setting_and_stats_fire_no_commands() {
         v
     };
     assert_eq!(press(OK).lab.panel, Panel::Dips);
+    assert_eq!(press(LEFT).lab.panel, Panel::Cable);
     assert_eq!(press(LEFT).lab.panel, Panel::Night);
     let v = press(OK);
     // Kept at once: there is no editor to close.

@@ -982,6 +982,45 @@ fn lab_page<const P: usize>(canvas: &mut Canvas) -> Result<()> {
     }
     Ok(())
 }
+/// The resistance before the meter: measured, too steady a load, and a charger
+/// that moves its voltage.
+#[cfg(feature = "instruments")]
+fn cable_ohms<const P: usize>(canvas: &mut Canvas) -> Result<()> {
+    use firmware_core::lab::{Controls, Panel, Session};
+    let mut session = Session::default();
+    let mut settings = Settings::default();
+    settings.lab.cable = [96, 0, 96][P];
+    for t in 0..=600u64 {
+        let ma = [2160 - (t * 3) as u16, 480, 2160 - (t * 3) as u16][P];
+        let moved = if P == 2 {
+            (t % 60).abs_diff(30) as u16 * 20
+        } else {
+            0
+        };
+        session.sample(
+            t * 141 + 141,
+            Some(Sample {
+                mv: 9040 + moved - ma / 10 + (t % 3) as u16,
+                ma,
+                mw: u32::from(ma) * 9,
+            }),
+            settings.lab,
+            false,
+        );
+    }
+    ui::lab::draw(
+        canvas,
+        &tabs(Tab::Stats, Level::Page, false, &mut Vec::new()),
+        &session,
+        Controls {
+            panel: Panel::Cable,
+            ..Default::default()
+        },
+        &settings,
+        true,
+    );
+    Ok(())
+}
 #[cfg(feature = "instruments")]
 fn analysis_interval(canvas: &mut Canvas) -> Result<()> {
     use firmware_core::buttons::GraphFocus;
@@ -2200,6 +2239,12 @@ fn main() -> Result<()> {
         #[cfg(feature = "instruments")]
         ("lab_limits", lab_page::<10>),
         #[cfg(feature = "instruments")]
+        ("cable", cable_ohms::<0>),
+        #[cfg(feature = "instruments")]
+        ("cable_vary_load", cable_ohms::<1>),
+        #[cfg(feature = "instruments")]
+        ("cable_unclear", cable_ohms::<2>),
+        #[cfg(feature = "instruments")]
         ("lab_limits_edit", lab_page::<11>),
         #[cfg(feature = "instruments")]
         ("lab_limits_event", lab_page::<12>),
@@ -3333,25 +3378,26 @@ mod tests {
         }
     }
 
+    /// The bottom line, which the transcript of a snapshot leaves out.
+    fn bottom(draw: Draw) -> String {
+        let mut canvas = Canvas::new();
+        let mut snapshot = Box::new(Snapshot::EMPTY);
+        snapshot.start(NOT_DETAIL, 1 << 2, 0, 1, "test");
+        snapshot.keep_text();
+        canvas.1 = Some(snapshot);
+        draw(&mut canvas).unwrap();
+        let chunks = canvas.1.take().unwrap();
+        let raw: Vec<u8> = chunks.chunks(256).flatten().copied().collect();
+        let saved = Saved::parse(&raw).unwrap();
+        let line = saved
+            .texts()
+            .filter(|t| i32::from(t.y) == ui::HINT_BASELINE)
+            .last();
+        String::from_utf8(line.unwrap().text.to_vec()).unwrap()
+    }
+
     #[test]
     fn the_csv_interval_shows_how_long_a_recording_lasts() {
-        // The bottom line, which the transcript of a snapshot leaves out.
-        let bottom = |draw: Draw| {
-            let mut canvas = Canvas::new();
-            let mut snapshot = Box::new(Snapshot::EMPTY);
-            snapshot.start(NOT_DETAIL, 1 << 2, 0, 1, "test");
-            snapshot.keep_text();
-            canvas.1 = Some(snapshot);
-            draw(&mut canvas).unwrap();
-            let chunks = canvas.1.take().unwrap();
-            let raw: Vec<u8> = chunks.chunks(256).flatten().copied().collect();
-            let saved = Saved::parse(&raw).unwrap();
-            let line = saved
-                .texts()
-                .filter(|t| i32::from(t.y) == ui::HINT_BASELINE)
-                .last();
-            String::from_utf8(line.unwrap().text.to_vec()).unwrap()
-        };
         let menu = drawn_text(settings_csv_interval, 1 << 2);
         assert!(menu.contains("30s"), "{menu}");
         assert_eq!(bottom(settings_csv_interval), "OK done  lasts up to 42h37m");
@@ -3392,6 +3438,19 @@ mod tests {
         }
         assert!(drawn_text(csv_graph_long, 1 << 2).contains("42h37m0s"));
         assert_eq!(bottom(csv_started), "REC CSV  30s");
+    }
+
+    #[cfg(feature = "instruments")]
+    #[test]
+    fn the_cable_shows_its_resistance_or_why_there_is_none() {
+        let page = drawn_text(cable_ohms::<0>, 1 << 2);
+        for part in ["CABLE", "100mOhm", "-0.300V", "0.36-2.15A", "96mOhm"] {
+            assert!(page.contains(part), "{part}: {page}");
+        }
+        assert!(drawn_text(cable_ohms::<1>, 1 << 2).contains("VARY LOAD"));
+        assert!(drawn_text(cable_ohms::<2>, 1 << 2).contains("UNCLEAR"));
+        assert_eq!(bottom(cable_ohms::<0>), "< > pages  hold OK save");
+        assert_eq!(bottom(cable_ohms::<1>), "< > pages  BACK exit");
     }
 
     #[cfg(feature = "instruments")]

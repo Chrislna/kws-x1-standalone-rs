@@ -239,6 +239,7 @@ pub async fn button_task(
         {
             navigation.event_target = super::EVENT_TARGET.lock(|shared| shared.get());
             navigation.csv_ready = super::CSV_READY.load(Ordering::Relaxed);
+            navigation.cable = super::CABLE.load(Ordering::Relaxed);
         }
         let (input, command) =
             navigation.update(if restart_pending || switching { 0 } else { raw });

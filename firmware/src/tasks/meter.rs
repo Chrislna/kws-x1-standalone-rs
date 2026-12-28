@@ -549,6 +549,10 @@ pub async fn meter_task(
                     let was = (session.done, session.warnings);
                     let config = session.in_use(input.settings.lab, input.lab.configuring());
                     session.sample(read_ms, number, config, dips.active());
+                    if input.lab.panel == firmware_core::lab::Panel::Cable {
+                        let mohm = session.cable.mohm().unwrap_or_default();
+                        super::CABLE.store(mohm, Ordering::Relaxed);
+                    }
                     if was != (session.done, session.warnings) {
                         dirty = true;
                         last_key = Instant::now();

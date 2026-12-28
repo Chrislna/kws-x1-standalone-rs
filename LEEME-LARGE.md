@@ -2,6 +2,40 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Comparar cables
+
+La página CABLE mide cuánto cae la tensión al subir la corriente y lo da en miliohmios
+(mOhm). Cuanto menos, mejor. Está en STATS: pulsa OK y luego ←.
+
+1. Pon el cable que quieras probar **entre el cargador y el medidor**. El que va del
+   medidor al móvil no cuenta: el medidor no puede ver lo que pierde.
+2. Conecta el móvil, mejor con poca batería, y espera unos segundos a que suba la
+   corriente. No hace falta tener la página abierta: mide desde que se enciende.
+3. Con tu mejor cable, mantén OK medio segundo para guardarlo. Queda en Saved y se
+   conserva al apagar.
+4. Cambia de cable y repite con el mismo cargador y el mismo móvil. Compara la primera
+   línea con Saved.
+
+- El valor incluye el cargador y los conectores, así que no es la resistencia exacta del
+  cable. La diferencia con Saved sí se debe al cable, pero si es de menos de 10 mOhm no
+  dice nada: el mismo cable ya varía eso de una vez a otra.
+- At 3A dice cuánto caería la tensión a 3 A. Con 100 mOhm son 0,3 V, y 0,9 W que se
+  pierden en calor.
+- Load es la corriente más baja y la más alta que ha visto, y Fit, lo bien que encajan
+  las lecturas. Con una carga normal ronda el 99 %.
+- VARY LOAD: la corriente tiene que cambiar al menos 0,3 A. Desconecta el móvil y vuelve
+  a conectarlo, o enciende y apaga su pantalla: muchos cambian entonces la corriente.
+- UNCLEAR: la tensión no baja en proporción a la corriente. Si Fit se queda en 0.0%, el
+  cargador sube la tensión con la carga, para compensar el cable. Si es más alto, la
+  tensión se mueve por su cuenta, como con PPS. Prueba con otro cargador o con otro móvil.
+- Si un cable sale mal, desenchúfalo, vuelve a enchufarlo y repite: también cuenta un
+  conector sucio o flojo.
+- Sirve cualquier voltaje, mientras sea fijo. Empieza de nuevo cuando el cargador cambia,
+  por ejemplo de 5 a 9 V o a 20 V.
+
+Funciona en un medidor real. Al cargar una batería externa a 20 V salió UNCLEAR, sin
+causa confirmada todavía.
+
 ## Resumen en pantalla y salir de la exportación con BACK
 
 **Resumen.** En GRAPH, abre la grabación guardada con **OK + ←** y mantén OK medio
@@ -255,10 +289,11 @@ Los máximos de 200 ms y los bloques antiguos de hasta 30 s pueden elevar la
 estimación. Las pausas dentro de un bloque agregado pueden quedar ocultas.
 Para medir la energía total usa ENERGY, que integra las lecturas originales.
 
-### Tres páginas nuevas en STATS
+### Más páginas en STATS
 
 Pulsa OK en STATS para entrar en DIPS. Cada toque de izquierda abre la
-siguiente página de esta lista.
+siguiente página de esta lista. La primera es CABLE, que se explica en Comparar
+cables, al principio.
 
 1. NIGHT. OK activa o desactiva colores cálidos y brillo del 10 %. Si
    Dim after está activado, al cumplirse el plazo se reduce al 5 %.

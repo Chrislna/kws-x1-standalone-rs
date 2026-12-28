@@ -651,6 +651,12 @@ HIST. The rest of the last ten minutes uses one-second averages. Each older step
 30-second block, possibly partial at the transition. Its time marks the
 block start. Zoom cannot recover the peak's exact time or duration.
 
+In the INSTRUMENTS build, OK and then Left on Stats opens **CABLE**: the resistance of
+all that is before the meter, the charger and its cable, from how far the voltage falls
+as the load rises. It needs a load that changes by 0.3 A or more and a charger that
+keeps its voltage, so not PPS. Hold OK to save the value, which stays after power-off,
+and compare other cables with it on the same charger and load.
+
 Tap OK on Stats for DIPS. A stable level of at least 3 V within 3% for one
 second arms the detector. A reading at least 10% below that level starts an
 event. Recovery to 95% ends it. A stable lower plateau can rearm it after

@@ -39,6 +39,9 @@ pub struct Config {
     /// A CSV recording starts and stops by itself, with the load ([`AutoCsv`]).
     /// Kept in a record of its own too ([`Self::auto_record`]).
     pub auto_csv: bool,
+    /// The cable to compare with, in mOhm ([`Droop::mohm`]), 0 for none. Kept in
+    /// a record of its own too ([`Self::cable_record`]).
+    pub cable: u16,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -52,6 +55,7 @@ impl Default for Config {
             night: false,
             limits: Limits([0; 3]),
             auto_csv: false,
+            cable: 0,
         }
     }
 }
@@ -117,6 +121,9 @@ impl Limits {
         Some(limits)
     }
 }
+/// Compared cable record: this tag in the top byte and the mOhm in the lowest 16
+/// bits. The byte in between stays zero.
+const CABLE_TAG: u32 = 0x6f;
 /// Automatic CSV record: this tag in the top byte and 1 in the lowest bit for on.
 const AUTO_TAG: u32 = 0x61;
 /// Starts a CSV recording when a load arrives, and stops it after the charge
@@ -205,7 +212,16 @@ impl Config {
             night: word >> NIGHT_SHIFT & 1 != 0,
             limits: Limits::default(),
             auto_csv: false,
+            cable: 0,
         })
+    }
+    /// The flash record keeping [`Self::cable`].
+    pub fn cable_record(self) -> u32 {
+        CABLE_TAG << 24 | u32::from(self.cable)
+    }
+    /// Unpack [`Self::cable_record`]: `None` unless `word` is one.
+    pub fn read_cable(word: u32) -> Option<u16> {
+        (word >> 16 == CABLE_TAG << 8).then_some(word as u16)
     }
     /// The flash record keeping [`Self::auto_csv`].
     pub fn auto_record(self) -> u32 {
@@ -265,6 +281,7 @@ pub enum Panel {
     Extremes,
     Stability,
     Night,
+    Cable,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Controls {
@@ -303,6 +320,7 @@ impl Controls {
             self.panel = cycle(
                 &[
                     Dips, Session, Energy, Events, Settings, Limits, Extremes, Stability, Night,
+                    Cable,
                 ],
                 self.panel,
                 right,
@@ -401,6 +419,102 @@ impl VoltageStats {
     }
 }
 
+/// A step in voltage that the load does not explain is another voltage from the
+/// charger, and what was measured before it says nothing of what follows.
+const VOLTAGE_STEP_MV: u32 = 100;
+/// The most resistance taken for a cable: more is a change of voltage.
+const MOST_OHM: u32 = 2;
+/// Readings left out after such a step, which their averages may still hold.
+const SETTLING: u8 = 3;
+
+/// How much the voltage falls with the load: the resistance of all that is before
+/// the meter, which is the charger and its cable. A line fitted to the steady
+/// readings since the charger last changed its voltage.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Droop {
+    /// Readings still to leave out.
+    settling: u8,
+    n: i64,
+    /// Of mA, mV and their products. Years of readings fit.
+    amps: i64,
+    volts: i64,
+    amps_amps: i64,
+    amps_volts: i64,
+    volts_volts: i64,
+    /// Lowest and highest mA.
+    pub load: [u16; 2],
+}
+impl Droop {
+    /// The load must change this much, in mA, for the fall to stand out.
+    pub const LEAST_LOAD: u16 = 300;
+    /// And the line must explain this much of it, in tenths of a percent.
+    pub const LEAST_FIT: u32 = 900;
+
+    /// Add a steady reading; `before` is the last one unless there was a gap.
+    fn push(&mut self, now: Sample, before: Option<Sample>) {
+        let same = before.is_some_and(|before| {
+            let step = u32::from(now.mv.abs_diff(before.mv));
+            let load = u32::from(now.ma.abs_diff(before.ma));
+            step <= VOLTAGE_STEP_MV
+                || (now.mv < before.mv) == (now.ma > before.ma) && step <= load * MOST_OHM
+        });
+        if !same {
+            *self = Self {
+                settling: SETTLING,
+                ..Self::default()
+            };
+        }
+        if self.settling != 0 {
+            self.settling -= 1;
+            return;
+        }
+        if self.n == 0 {
+            self.load = [now.ma; 2];
+        }
+        self.load = [self.load[0].min(now.ma), self.load[1].max(now.ma)];
+        let (ma, mv) = (i64::from(now.ma), i64::from(now.mv));
+        self.n += 1;
+        self.amps += ma;
+        self.volts += mv;
+        self.amps_amps += ma * ma;
+        self.amps_volts += ma * mv;
+        self.volts_volts += mv * mv;
+    }
+
+    /// The fitted mOhm, and how much of the changes in voltage they explain in
+    /// tenths of a percent. `None` until the load has changed enough.
+    pub fn fit(&self) -> Option<(u16, u32)> {
+        if self.load[1] - self.load[0] < Self::LEAST_LOAD {
+            return None;
+        }
+        // The products of the distances to the averages, exact until the last
+        // division: the averages are far larger than what is looked for.
+        let spread = |products: i64, a: i64, b: i64| {
+            let (mean, rest) = (a / self.n, a % self.n);
+            products - mean * b - b / self.n * rest - rest * (b % self.n) / self.n
+        };
+        let amps = spread(self.amps_amps, self.amps, self.amps);
+        let volts = spread(self.volts_volts, self.volts, self.volts);
+        let falls = -spread(self.amps_volts, self.amps, self.volts);
+        if amps <= 0 || volts <= 0 || falls <= 0 {
+            return Some((0, 0));
+        }
+        let mohm = (falls * 1000 + amps / 2) / amps;
+        let falls = falls as f32;
+        let fit = falls / amps as f32 * (falls / volts as f32);
+        Some((
+            u16::try_from(mohm).unwrap_or(u16::MAX),
+            ((fit * 1000.0 + 0.5) as u32).min(1000),
+        ))
+    }
+
+    /// The resistance before the meter, once the readings agree on it.
+    pub fn mohm(&self) -> Option<u16> {
+        self.fit()
+            .and_then(|(mohm, fit)| (fit >= Self::LEAST_FIT).then_some(mohm))
+    }
+}
+
 // Report a possible interruption only after recovery. Missing samples,
 // slow taper and prolonged standby must not be interpreted as disconnects.
 #[derive(Clone, Copy, Debug, Default)]
@@ -475,6 +589,7 @@ pub struct Session {
     /// `extremes` holds a reading.
     seen: bool,
     pub voltage: VoltageStats,
+    pub cable: Droop,
     interruption: Interruption,
     pub count: u8,
     /// Events ever recorded, which is also the newest one's number.
@@ -682,6 +797,8 @@ impl Session {
         self.observe(ms, r);
         self.check_limits(ms, r);
         self.voltage.push(r.mv);
+        let before = old.filter(|(t, _)| ms.saturating_sub(*t) <= 500);
+        self.cable.push(r, before.map(|(_, before)| before));
         if self.started == 0 {
             self.started = ms.max(1);
         }

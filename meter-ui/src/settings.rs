@@ -321,7 +321,7 @@ fn shortcuts<D: Target>(target: &mut D, page: ShortcutPage) {
                 ("< >", "Cycle pages"),
                 ("Hold OK", "Clear session"),
                 ("Events OK", "Pick / jump"),
-                ("DIPS + <", "Night mode"),
+                ("DIPS + <", "Cable, night"),
             ],
         ),
         #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
