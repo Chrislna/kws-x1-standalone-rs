@@ -1,7 +1,8 @@
 //! The saved CSV recording as an Excel workbook: a summary with a chart each for
 //! volts, amps, watts and the charge so far, and a sheet with every row. Nothing
-//! is stored: every read writes the bytes asked for again, from flash. An XLSX is a ZIP of XML files, which may be stored
-//! without compression, so all positions follow from the number of rows.
+//! is stored: every read writes the bytes asked for again, from flash. An XLSX is a
+//! ZIP of XML files, which may be stored without compression, so all positions
+//! follow from the number of rows.
 use core::cell::Cell;
 
 use crate::csv_lite::{Disk, digits};
@@ -70,8 +71,8 @@ const PARTS: [[&str; 3]; CHARTS + 1] = [
         "",
         "</Relationships>",
     ],
-    // Cell styles: 1 is elapsed time, 2 three decimals, 3 bold, 4 one decimal
-    // and 5 bold over a column of numbers.
+    // Cell styles: 1 is elapsed time, 2 three decimals, 3 bold, 4 one decimal,
+    // 5 bold over a column of numbers, 6 no decimals and 7 percent.
     [
         "\x0e<styleSheet xmlns=\"\x01spreadsheetml/2006/main\">\
 <numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"0.000\"/>\
@@ -81,21 +82,26 @@ const PARTS: [[&str; 3]; CHARTS + 1] = [
 <fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill>\
 <fill><patternFill patternType=\"gray125\"/></fill></fills>\
 <borders count=\"1\"><border/></borders><cellStyleXfs count=\"1\"><xf/></cellStyleXfs>\
-<cellXfs count=\"6\"><xf/><xf numFmtId=\"46\" applyNumberFormat=\"1\"/>\
+<cellXfs count=\"8\"><xf/><xf numFmtId=\"46\" applyNumberFormat=\"1\"/>\
 <xf numFmtId=\"164\" applyNumberFormat=\"1\"/><xf fontId=\"1\" applyFont=\"1\"/>\
 <xf numFmtId=\"165\" applyNumberFormat=\"1\"/><xf fontId=\"1\" applyFont=\"1\" applyAlignment=\"1\">\
-<alignment horizontal=\"right\"/></xf></cellXfs></styleSheet>",
+<alignment horizontal=\"right\"/></xf><xf numFmtId=\"3\" applyNumberFormat=\"1\"/>\
+<xf numFmtId=\"9\" applyNumberFormat=\"1\"/></cellXfs></styleSheet>",
         "",
         "",
     ],
-    // The summary: totals, and then the highest and average of each measure.
+    // The summary: totals, the battery's share of them by the two cells under it,
+    // which can be changed, and then the highest and average of each measure.
     [
         "\x0e<worksheet xmlns=\"\x01spreadsheetml/2006/main\" xmlns:r=\"\x02\"><sheetViews>\
 <sheetView showGridLines=\"0\" tabSelected=\"1\" workbookViewId=\"0\"/></sheetViews>\
-<cols><col min=\"1\" max=\"3\" width=\"14\" customWidth=\"1\"/></cols><sheetData>\
+<cols><col min=\"1\" max=\"3\" width=\"23\" customWidth=\"1\"/></cols><sheetData>\
 <row>\x16Duración\x17<c s=\"1\"><v>\x11</v></c></row>\
 <row>\x16Carga (mAh)\x17<c s=\"4\"><v>\x12</v></c></row>\
 <row>\x16Energía (Wh)\x17<c s=\"2\"><v>\x13</v></c></row>\
+<row>\x16Batería estimada (mAh)\x17<c s=\"6\"><f>B3*1000*B5/B6</f><v>\x1a</v></c></row>\
+<row>\x16Rendimiento\x17<c s=\"7\"><v>0.85</v></c>\x19editable\x17</row>\
+<row>\x16Voltaje de celda (V)\x17<c><v>3.7</v></c>\x19editable\x17</row>\
 <row><c/>\x19Máximo\x17\x19Media\x17</row>",
         "<row>\x16\x04\x17<c s=\"2\"><v>\x14</v></c><c s=\"2\"><v>\x15</v></c></row>",
         "</sheetData><drawing r:id=\"rId1\"/></worksheet>",
@@ -282,9 +288,14 @@ impl Out<'_> {
                     digits(&mut number, value);
                     self.put(&number);
                 }
+                0x1a => {
+                    let mut number = [b'0'; 8];
+                    digits(&mut number, book.summary.battery());
+                    self.put(&number);
+                }
                 // Two charts beside each other under the summary, and two more below.
-                0x0c => self.put(if index < 2 { b"8" } else { b"23" }),
-                0x18 => self.put(if index % 2 == 0 { b"0" } else { b"9" }),
+                0x0c => self.put(if index < 2 { b"11" } else { b"26" }),
+                0x18 => self.put(if index % 2 == 0 { b"0" } else { b"6" }),
                 0x16 => self.put(b"<c s=\"3\" t=\"inlineStr\"><is><t>"),
                 0x19 => self.put(b"<c s=\"5\" t=\"inlineStr\"><is><t>"),
                 0x17 => self.put(b"</t></is></c>"),
@@ -339,7 +350,20 @@ pub struct Summary {
     pub average: [u32; SERIES.len()],
 }
 
+/// Percent of the energy that a battery keeps of what goes in. Chosen: a power
+/// bank of 38.5 Wh was measured to take about 45. The workbook lets it be changed.
+const KEPT: u64 = 85;
+/// Hundredths of a volt: a lithium cell's nominal voltage, which the mAh on a
+/// battery's label go by however many cells it has.
+const CELL: u64 = 370;
+
 impl Summary {
+    /// The mAh a battery charged with this gained, as its label counts them. An
+    /// estimate, and only for a charge: the recording does not say which way it went.
+    pub fn battery(&self) -> u32 {
+        ((u64::from(self.energy) * KEPT + CELL / 2) / CELL) as u32
+    }
+
     /// `None` without readings. Goes through the whole recording.
     pub fn new(disk: &Disk<'_>) -> Option<Self> {
         let mut sums = Sums::default();

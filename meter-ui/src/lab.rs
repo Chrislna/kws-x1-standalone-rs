@@ -287,7 +287,7 @@ pub fn draw<D: Target>(
         Panel::Limits => Some(c.edit.into()),
         _ => Some(0),
     };
-    table(target, header, rows, active, VALUE_WIDTH, help);
+    table(target, header, &rows, active, VALUE_WIDTH, help);
 }
 
 /// The resistance before the meter, beside the one saved to compare with.
@@ -332,7 +332,7 @@ fn cable<D: Target>(target: &mut D, header: &Header<'_>, now: &Droop, saved: u16
     } else {
         "< > pages  BACK exit"
     };
-    table(target, header, rows, Some(0), VALUE_WIDTH, help);
+    table(target, header, &rows, Some(0), VALUE_WIDTH, help);
 }
 
 /// What the saved recording adds up to, as in its workbook.
@@ -356,11 +356,17 @@ pub fn csv_summary<D: Target>(
         ("SUMMARY", Label::new().duration(u64::from(of.last) * 1000)),
         ("Charge", Label::number(of.charge / 100, 1).push(b"mAh")),
         ("Energy", Label::number(of.energy, 3).push(b"Wh")),
+        (
+            "Battery",
+            Label::starting(b"~")
+                .fixed(of.battery(), 0)
+                .push(b"mAh 85% 3.7V"),
+        ),
         ("Max", three(of.highest)),
         ("Mean", three(of.average)),
     ];
     // Twenty characters beside the shortest names.
-    table(target, header, rows, Some(0), 180, "OK/BACK options");
+    table(target, header, &rows, Some(0), 180, "OK/BACK options");
 }
 
 fn missing() -> Label {
@@ -406,7 +412,7 @@ pub(super) fn interval<D: Target>(
     table(
         target,
         header,
-        rows,
+        &rows,
         Some(0),
         VALUE_WIDTH,
         "< > move B  BACK plot",
@@ -420,13 +426,14 @@ const VALUE_WIDTH: usize = 123;
 fn table<D: Target>(
     target: &mut D,
     header: &Header<'_>,
-    rows: [(&str, Label); 5],
+    rows: &[(&str, Label)],
     active_row: Option<usize>,
     room: usize,
     help: &str,
 ) {
-    for (i, (name, v)) in rows.into_iter().enumerate() {
-        let y = 35 + 20 * i as i32;
+    let pitch = 80 / (rows.len() as i32 - 1);
+    for (i, (name, v)) in rows.iter().enumerate() {
+        let y = 35 + pitch * i as i32;
         let active = active_row == Some(i);
         text(
             target,

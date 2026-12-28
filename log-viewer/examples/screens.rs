@@ -3462,6 +3462,7 @@ mod tests {
                 "42:37:00",
                 "213083.3mAh",
                 "5966.333Wh",
+                "~1370644mAh 85% 3.7V",
                 "28.00V 5.00A 140.0W",
             ] {
                 assert!(page.contains(part), "{part}: {page}");

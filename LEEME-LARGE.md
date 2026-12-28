@@ -2,6 +2,33 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Capacidad estimada de la batería
+
+Al grabar la carga de una batería externa, el resumen dice cuántos mAh ha ganado, contados
+como en su etiqueta. Está en el Excel, en **Batería estimada (mAh)**, y en la pantalla
+SUMMARY, en **Battery**.
+
+- Para compararla con la etiqueta, empieza con la batería vacía y graba hasta que la
+  corriente casi llegue a cero. Si no estaba vacía, solo dice lo que ha entrado esa vez,
+  y sale algo de más: cerca del final la celda pasa de 4 V y cada mAh lleva más energía.
+- Es distinta de Carga (mAh), que cuenta los mAh que pasan por el cable. A 9 V hacen falta
+  menos que a 5 V para meter lo mismo.
+- Sale de la energía: Wh × 1000 × rendimiento ÷ voltaje de celda. Da igual cuántas celdas
+  lleve y cómo estén unidas (2S, 2P, 4S), porque los Wh son los mismos.
+- El **rendimiento** es la parte que se queda en la batería; el resto se pierde al cargar.
+  De partida es un 85 %, por la prueba de un solo modelo: uno de 38,5 Wh pidió unos 45. En
+  otro puede cambiar varios puntos, y el resultado cambia lo mismo.
+- El **voltaje de celda** es de 3,7 V, el de casi todas las etiquetas. Si la tuya pone
+  otro, como 3,6 o 3,85 V, usa ese.
+- En el Excel puedes cambiar los dos y se recalcula. En la pantalla son fijos.
+- Para ver el desgaste, repite la prueba igual cada cierto tiempo y compara: el cambio es
+  más fiable que el número suelto.
+- Solo vale para cargas. Si grabas la batería dando corriente, no hagas caso de ese valor.
+  Con un móvil encendido saldrá de más, porque gasta mientras carga.
+
+Funciona en un medidor real, y el Excel pone el mismo número que sus propias celdas. Falta
+compararla con una batería vacía de capacidad conocida.
+
 ## Aprovechar toda la memoria de la grabación
 
 La grabación usa cinco bloques de memoria. Si alguno tiene datos que no son suyos, el
@@ -65,6 +92,7 @@ ese cargador compensa la tensión con la carga.
 segundo. La primera opción es ahora SUMMARY: enseña la duración, la carga en mAh, la
 energía en Wh, y el máximo y la media de tensión, corriente y potencia.
 
+- Desde esta versión enseña también Battery, la capacidad estimada de la batería.
 - Son los mismos cálculos que la hoja Resumen del Excel, sacados de las filas
   guardadas. Aquí van con menos decimales y sin redondear el último.
 - OK o BACK vuelven a las opciones. No cambia ni borra nada.

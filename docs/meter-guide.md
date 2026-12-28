@@ -548,6 +548,10 @@ seconds, volts, absolute amps and watts (average volts times average amps).
 Excel can open it with Spanish locale. The INSTRUMENTS build also offers
 `MEDIDAS.xlsx`: a summary with the mAh, Wh, highest and average values and a
 chart each for volts, amps, watts and charge, and the same rows on a second sheet.
+Its **Batería estimada (mAh)** is what a battery being charged gained, as its label
+counts it: Wh × 1000 × efficiency ÷ cell voltage, so the number of cells does not
+matter. The 85 % efficiency (chosen, from a test of one power bank) and the 3.7 V can
+be changed on the sheet. It means nothing for a discharge.
 
 To erase only the Lite session after copying it, use the same setup but hold
 **OK + Right** at plug-in. Release both, then hold OK alone for two seconds
@@ -556,7 +560,8 @@ at the erase prompt. Back cancels. Wait for CSV CLEARED before unplugging.
 The INSTRUMENTS build does both from its menu, in either slider position. Open the
 saved curve with **OK + Left** on Graph and hold OK for 0.5 s. Left and Right pick
 **SUMMARY**, **EXPORT TO PC** or **ERASE**, and OK opens it. The summary shows the
-duration, mAh, Wh, highest and average values, as in the workbook; OK or Back returns.
+duration, mAh, Wh, estimated battery capacity at 85 % and 3.7 V, highest and average
+values, as in the workbook; OK or Back returns.
 The other two ask for a two-second hold of OK. **FREE MEMORY** appears, even without a
 recording, when other data takes up some of the five sectors: old logs of the full build,
 or a write that was cut short. After the same hold it erases those sectors for good and

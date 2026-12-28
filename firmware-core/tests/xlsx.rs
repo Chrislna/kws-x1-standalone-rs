@@ -214,10 +214,35 @@ fn cells(parts: &[(String, String)]) -> Vec<[f64; 5]> {
 fn summary(parts: &[(String, String)]) -> (f64, f64, f64, [[f64; 2]; 3]) {
     let rows = numbers(part(parts, "xl/worksheets/sheet1.xml"));
     let lengths: Vec<_> = rows.iter().map(Vec::len).collect();
-    assert_eq!(lengths, [1, 1, 1, 0, 2, 2, 2]);
+    assert_eq!(lengths, [1, 1, 1, 1, 1, 1, 0, 2, 2, 2]);
     let measure = |row: usize| [rows[row][0], rows[row][1]];
     let seconds = (rows[0][0] * 86_400.0).round();
-    (seconds, rows[1][0], rows[2][0], [4, 5, 6].map(measure))
+    (seconds, rows[1][0], rows[2][0], [7, 8, 9].map(measure))
+}
+
+/// The estimated mAh of the battery, as shown before Excel works it out again.
+/// Its formula has to give the same from the cells it names.
+fn battery(parts: &[(String, String)]) -> f64 {
+    let sheet = part(parts, "xl/worksheets/sheet1.xml");
+    let rows = numbers(sheet);
+    let [shown, kept, cell] = [3, 4, 5].map(|row| rows[row][0]);
+    assert!(sheet.contains("<f>B3*1000*B5/B6</f>"));
+    let names: Vec<_> = sheet
+        .split("<row>")
+        .skip(1)
+        .map(|row| row.split("<t>").nth(1).unwrap().split('<').next().unwrap())
+        .collect();
+    assert_eq!(
+        names[2..6],
+        [
+            "Energía (Wh)",
+            "Batería estimada (mAh)",
+            "Rendimiento",
+            "Voltaje de celda (V)"
+        ]
+    );
+    assert!((rows[2][0] * 1000.0 * kept / cell - shown).abs() < 0.501);
+    shown
 }
 
 /// Export `flash`, keep the workbook as `name` and the drive beside it, and
@@ -260,6 +285,7 @@ fn export(flash: &Flash, name: &str) -> Vec<(String, String)> {
         energy += numbers[1] * numbers[2] * hours;
         assert!((charge - row[4]).abs() < 0.0501, "{charge} {}", row[4]);
     }
+    battery(&parts);
     let (seconds, mah, wh, measures) = summary(&parts);
     assert_eq!(Some(seconds), before);
     assert!((mah - charge).abs() < 0.000_51 && (wh - energy).abs() < 0.000_51);
@@ -348,10 +374,24 @@ fn an_hour_at_two_amps_is_two_amp_hours() {
             (page.last, page.charge, page.energy),
             (3600, 2_000_000, 10_000)
         );
+        // 10 Wh at 85 % and 3.7 V, whatever voltage they came at.
+        assert_eq!((page.battery(), battery(&parts)), (2297, 2297.0));
         assert_eq!(page.highest[..3], [5000, 2000, 10_000]);
         assert_eq!(page.average[..3], [5000, 2000, 10_000]);
         let rows = cells(&parts);
         assert_eq!(rows[(rows.len() - 1) / 2][4], 1000.0);
+    }
+}
+
+/// The capacity goes by the energy, so neither the charging voltage nor how the
+/// cells are wired changes it.
+#[test]
+fn the_same_energy_is_the_same_battery_at_any_voltage() {
+    for (mv, ma) in [(5000, 3000), (9000, 1667), (15_000, 1000), (20_000, 750)] {
+        // 45 Wh, what a 10,000 mAh power bank of 37 Wh takes and a bit more.
+        let flash = record(3 * 1200 + 1, CsvInterval::default(), |_| (mv, ma));
+        let page = Summary::new(&Disk::new(slices(&flash))).unwrap();
+        assert!(page.battery().abs_diff(10_338) <= 3, "{}", page.battery());
     }
 }
 
@@ -363,6 +403,7 @@ fn the_most_a_recording_can_hold_still_fits_its_fields() {
     assert_eq!(seconds, f64::from((CAPACITY as u32 - 1) * 30));
     assert!(charge > 1_396_000.0 && energy > 139_000.0);
     assert_eq!(measures[2], [3276.667; 2]);
+    assert!(battery(&parts) > 32_000_000.0);
 }
 
 #[test]
