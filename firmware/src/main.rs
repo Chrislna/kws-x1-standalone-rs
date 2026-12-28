@@ -1051,7 +1051,7 @@ async fn main(spawner: Spawner) {
                     logger::boot_notice(export).await;
                 }
                 if export.is_ok() {
-                    usb_export::run(clocks.hclk, logger::export_disk());
+                    usb_export::run(clocks.hclk, logger::export_disk(), || false);
                 }
             }
             return;

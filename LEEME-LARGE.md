@@ -2,12 +2,32 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Resumen en pantalla y salir de la exportación con BACK
+
+**Resumen.** En GRAPH, abre la grabación guardada con **OK + ←** y mantén OK medio
+segundo. La primera opción es ahora SUMMARY: enseña la duración, la carga en mAh, la
+energía en Wh, y el máximo y la media de tensión, corriente y potencia.
+
+- Son los mismos cálculos que la hoja Resumen del Excel, sacados de las filas
+  guardadas. Aquí van con menos decimales y sin redondear el último.
+- OK o BACK vuelven a las opciones. No cambia ni borra nada.
+- Si está grabando, primero hay que parar con izquierda + derecha.
+
+**Salir con BACK.** Cuando acabes de copiar, expulsa la unidad en el ordenador y pulsa
+BACK. Sale RESTARTING y el medidor vuelve a medir sin desenchufarlo.
+
+- Con un ordenador que use PD puede tardar unos segundos, con un corte de corriente.
+- Si se queda en RESTARTING, desenchúfalo y vuelve a enchufarlo.
+- Sirve también si exportaste con botones al enchufar.
+
+Funciona en un medidor real.
+
 ## Exportar y borrar la grabación desde el medidor
 
 En GRAPH, mantén **OK + ←** para abrir la grabación guardada y luego mantén OK medio
-segundo. Salen dos opciones: las flechas eligen y OK abre. Cada una pide después
-mantener OK dos segundos, hasta que se llene la barra. BACK, una flecha o soltar antes
-de tiempo cancelan. Funciona con el interruptor en ON y en OFF.
+segundo. Salen las opciones: las flechas eligen y OK abre. Exportar y borrar piden
+después mantener OK dos segundos, hasta que se llene la barra. BACK, una flecha o soltar
+antes de tiempo cancelan. Funciona con el interruptor en ON y en OFF.
 
 **EXPORT TO PC**
 
@@ -17,7 +37,7 @@ de tiempo cancelan. Funciona con el interruptor en ON y en OFF.
 - Al aceptar sale RESTARTING TO USB. El medidor se reinicia, a veces con un corte de
   un par de segundos, y aparece en el ordenador la unidad KWS CSV con MEDIDAS.CSV y
   MEDIDAS.xlsx.
-- Mientras exporta no mide. Para volver, expulsa la unidad y desenchúfalo.
+- Mientras exporta no mide. Para volver, expulsa la unidad y pulsa BACK.
 - Al reiniciar se pierde lo mismo que al desenchufarlo: la curva en directo y los
   totales que no estén guardados.
 - Si se queda en RESTARTING TO USB, desenchufa y vuelve a enchufar al ordenador: al
@@ -666,7 +686,7 @@ esta guía. También se puede con botones al enchufar:
 2. Conecta manteniendo **← + →**. Copia MEDIDAS.CSV, o MEDIDAS.xlsx con gráficos,
    desde la unidad de solo lectura KWS CSV. Para abrir el CSV en Excel usa
    delimitador punto y coma y configuración regional de España. Expulsa la unidad
-   y desconecta.
+   y desconecta, o pulsa BACK para volver a medir.
 3. Solo si ya tienes copia y quieres borrar la sesión, vuelve a conectar
    manteniendo **OK + →**. Suelta ambos botones y, al ver la pregunta,
    mantén OK solo dos segundos. BACK cancela. Espera a CSV CLEARED.

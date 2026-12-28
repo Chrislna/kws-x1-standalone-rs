@@ -286,7 +286,35 @@ pub fn draw<D: Target>(
         Panel::Limits => Some(c.edit.into()),
         _ => Some(0),
     };
-    table(target, header, rows, active, help);
+    table(target, header, rows, active, VALUE_WIDTH, help);
+}
+
+/// What the saved recording adds up to, as in its workbook.
+#[inline(never)]
+pub fn csv_summary<D: Target>(
+    target: &mut D,
+    header: &Header<'_>,
+    of: &firmware_core::xlsx::Summary,
+) {
+    draw_header(target, header);
+    let three = |[mv, ma, mw, _]: [u32; 4]| {
+        Label::new()
+            .hundredths(mv)
+            .push(b"V ")
+            .hundredths(ma)
+            .push(b"A ")
+            .watts(mw)
+            .push(b"W")
+    };
+    let rows = [
+        ("SUMMARY", Label::new().duration(u64::from(of.last) * 1000)),
+        ("Charge", Label::number(of.charge / 100, 1).push(b"mAh")),
+        ("Energy", Label::number(of.energy, 3).push(b"Wh")),
+        ("Max", three(of.highest)),
+        ("Mean", three(of.average)),
+    ];
+    // Twenty characters beside the shortest names.
+    table(target, header, rows, Some(0), 180, "OK/BACK options");
 }
 
 fn missing() -> Label {
@@ -329,8 +357,18 @@ pub(super) fn interval<D: Target>(
         ),
         last,
     ];
-    table(target, header, rows, Some(0), "< > move B  BACK plot");
+    table(
+        target,
+        header,
+        rows,
+        Some(0),
+        VALUE_WIDTH,
+        "< > move B  BACK plot",
+    );
 }
+
+/// Room for a value beside the longest names, in pixels.
+const VALUE_WIDTH: usize = 123;
 
 #[inline(never)]
 fn table<D: Target>(
@@ -338,6 +376,7 @@ fn table<D: Target>(
     header: &Header<'_>,
     rows: [(&str, Label); 5],
     active_row: Option<usize>,
+    room: usize,
     help: &str,
 ) {
     for (i, (name, v)) in rows.into_iter().enumerate() {
@@ -353,7 +392,7 @@ fn table<D: Target>(
         );
         text(
             target,
-            fit_text(v.len, 123),
+            fit_text(v.len, room),
             v.as_str(),
             Point::new(RIGHT, y),
             HorizontalAlignment::Right,

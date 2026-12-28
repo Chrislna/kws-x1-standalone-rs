@@ -9,7 +9,11 @@ use crate::{
 };
 use embassy_time::{Instant, Timer};
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-use firmware_core::{buttons::GraphFocus, settings::NextBoot};
+use firmware_core::{
+    buttons::{BACK, GraphFocus, PdCommand},
+    settings::NextBoot,
+    xlsx::Summary,
+};
 use firmware_core::{
     charging_log::SECTORS,
     csv_lite::{self as format, Recorder, Status},
@@ -40,8 +44,9 @@ pub fn draw_saved(
     ui::draw_csv_curve(canvas, header, &format::Disk::new(sectors()), trace);
 }
 
-/// The saved curve's options and their question, or why there are none.
+/// The saved curve's options and what they open, or why there are none.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[inline(never)]
 pub fn draw_options(
     canvas: &mut Canvas<'_>,
     header: &ui::Header<'_>,
@@ -49,18 +54,28 @@ pub fn draw_options(
     recording: bool,
     input: &firmware_core::buttons::Input,
 ) {
-    let (GraphFocus::Options(trace, action) | GraphFocus::Confirm(trace, action)) = focus else {
+    let (GraphFocus::Options(trace, _)
+    | GraphFocus::Confirm(trace, _)
+    | GraphFocus::Summary(trace)) = focus
+    else {
         return;
     };
     if recording {
-        ui::logger::csv_busy(canvas, header);
-    } else if format::saved(sectors()).is_none() {
-        draw_saved(canvas, header, trace);
-    } else if let GraphFocus::Options(..) = focus {
-        ui::logger::csv_options(canvas, header, action);
-    } else {
-        let restarting = input.settings.next_boot == NextBoot::ExportCsv;
-        ui::logger::csv_confirm(canvas, header, action, restarting, input.reset_hold);
+        return ui::logger::csv_busy(canvas, header);
+    }
+    if format::saved(sectors()).is_none() {
+        return draw_saved(canvas, header, trace);
+    }
+    match focus {
+        GraphFocus::Options(_, action) => ui::logger::csv_options(canvas, header, action),
+        GraphFocus::Confirm(_, action) => {
+            let restarting = input.settings.next_boot == NextBoot::ExportCsv;
+            ui::logger::csv_confirm(canvas, header, action, restarting, input.reset_hold);
+        }
+        _ => match Summary::new(&format::Disk::new(sectors())) {
+            Some(summary) => ui::lab::csv_summary(canvas, header, &summary),
+            None => draw_saved(canvas, header, trace),
+        },
     }
 }
 
@@ -309,7 +324,7 @@ pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, menu: bool, read
             if disk.is_empty() {
                 "No CSV data"
             } else if cfg!(feature = "instruments") {
-                "Copy CSV or XLSX to PC"
+                "Copy, eject, then BACK"
             } else {
                 "Copy MEDIDAS.CSV to PC"
             },
@@ -317,7 +332,47 @@ pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, menu: bool, read
         .await;
     }
     if permitted(menu).await {
+        #[cfg(not(all(feature = "instruments", not(feature = "charging-logs"))))]
+        let leave = || false;
+        // BACK, held past its bounce.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let mut since = None;
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        let leave = || {
+            if keys(pins) != BACK {
+                since = None;
+                return false;
+            }
+            since.get_or_insert_with(Instant::now).elapsed().as_millis() >= 50
+        };
         // SAFETY: exclusive export boot, USB pins are unclaimed.
-        unsafe { crate::usb_export::run(hclk, disk) };
+        let _left = unsafe { crate::usb_export::run(hclk, disk, leave) };
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if _left {
+            if ready {
+                notice("RESTARTING", "If it stays, replug").await;
+            }
+            restart().await;
+        }
     }
+}
+
+/// Back to measuring. A PC that has made its offer must start over too, which the
+/// PD task sees to; without one, or if that fails, the meter resets alone.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+async fn restart() -> ! {
+    /// The task takes a second to stop, and waits 3.5 s for the power to go and
+    /// return.
+    const PD_RESTART_MS: u64 = 6_000;
+    let offered = crate::PD_OBSERVATION.lock(|cell| {
+        let seen = cell.borrow();
+        seen.pc13_high == Some(false) && seen.capabilities.is_some()
+    });
+    if offered {
+        crate::PD_COMMANDS.send(PdCommand::Restart);
+        Timer::after_millis(PD_RESTART_MS).await;
+    }
+    // The reset must not cut a sensor transfer short.
+    let _bus = I2C3.lock().await;
+    cortex_m::peripheral::SCB::sys_reset()
 }

@@ -25,6 +25,7 @@ pub fn csv_busy<D: Target>(target: &mut D, header: &Header<'_>) {
 
 /// What to do with the saved recording.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[inline(never)]
 pub fn csv_options<D: Target>(target: &mut D, header: &Header<'_>, picked: CsvAction) {
     draw_header(target, header);
     text(
@@ -35,17 +36,19 @@ pub fn csv_options<D: Target>(target: &mut D, header: &Header<'_>, picked: CsvAc
         HorizontalAlignment::Left,
         WHITE,
     );
-    let rows = [
-        (CsvAction::Export, "EXPORT TO PC"),
-        (CsvAction::Erase, "ERASE"),
-    ];
-    for (i, (row, label)) in rows.into_iter().enumerate() {
+    for (i, row) in CsvAction::ALL.into_iter().enumerate() {
+        let label = match row {
+            CsvAction::Summary => "SUMMARY",
+            CsvAction::Export => "EXPORT TO PC",
+            CsvAction::Erase => "ERASE",
+        };
         menu_row(target, i, label, row == picked);
     }
     text(
         target,
         &PLAIN,
         match picked {
+            CsvAction::Summary => "mAh, Wh, highest and mean",
             CsvAction::Export => "Restarts as a USB drive",
             CsvAction::Erase => "Makes room for a new one",
         },
@@ -59,6 +62,7 @@ pub fn csv_options<D: Target>(target: &mut D, header: &Header<'_>, picked: CsvAc
 /// Whether to do it; `hold` is how far the answer is. An accepted export is
 /// `restarting` until the charger cuts the power or the meter resets.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[inline(never)]
 pub fn csv_confirm<D: Target>(
     target: &mut D,
     header: &Header<'_>,
@@ -77,14 +81,15 @@ pub fn csv_confirm<D: Target>(
         Rectangle::new(Point::new(4, 50), Size::new(232, 21)),
         hold,
     );
-    match action {
-        CsvAction::Export => notice(target, "EXPORT TO PC?", "On a PC port, output empty", CYAN),
-        CsvAction::Erase => notice(
+    if action == CsvAction::Erase {
+        notice(
             target,
             "ERASE THE RECORDING?",
             "This cannot be undone",
             ORANGE,
-        ),
+        );
+    } else {
+        notice(target, "EXPORT TO PC?", "On a PC port, output empty", CYAN);
     }
     hint(target, header, "hold OK 2s  BACK cancel");
 }

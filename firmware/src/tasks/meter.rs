@@ -401,7 +401,9 @@ pub async fn meter_task(
             || matches!(
                 view,
                 View::Graph(Some(
-                    button_logic::GraphFocus::Options(..) | button_logic::GraphFocus::Confirm(..)
+                    button_logic::GraphFocus::Options(..)
+                        | button_logic::GraphFocus::Confirm(..)
+                        | button_logic::GraphFocus::Summary(_)
                 ))
             );
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
@@ -1029,7 +1031,9 @@ fn draw_view(
         }
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         View::Graph(Some(
-            focus @ (button_logic::GraphFocus::Options(..) | button_logic::GraphFocus::Confirm(..)),
+            focus @ (button_logic::GraphFocus::Options(..)
+            | button_logic::GraphFocus::Confirm(..)
+            | button_logic::GraphFocus::Summary(_)),
         )) => {
             crate::csv_lite::draw_options(canvas, header, focus, state.recording, input);
             None

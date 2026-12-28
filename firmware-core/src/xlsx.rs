@@ -255,18 +255,18 @@ impl Out<'_> {
                 0x06 => self.put(&[b'B' + index as u8]),
                 // The last row, under the headings.
                 0x07 => {
-                    digits(&mut number[2..], book.rows + 1);
+                    digits(&mut number[2..], book.summary.rows + 1);
                     let zeros = number[2..].iter().take_while(|d| **d == b'0').count();
                     self.put(&number[2 + zeros..]);
                 }
                 0x08 | 0x0b | 0x11 => {
-                    let last = book.last.max(1);
+                    let last = book.summary.last.max(1);
                     let step = STEPS.into_iter().find(|step| last <= step * 8);
                     let marks = step.unwrap_or(STEPS[STEPS.len() - 1]);
                     let seconds = match code {
                         0x08 => last,
                         0x0b => marks,
-                        _ => book.last,
+                        _ => book.summary.last,
                     };
                     digits(&mut number, days(seconds));
                     self.put(&number);
@@ -274,10 +274,10 @@ impl Out<'_> {
                 0x12..=0x15 => {
                     let mut number = *b"0000000.000";
                     let value = match code {
-                        0x12 => book.charge,
-                        0x13 => book.energy,
-                        0x14 => book.highest[index],
-                        _ => book.average[index],
+                        0x12 => book.summary.charge,
+                        0x13 => book.summary.energy,
+                        0x14 => book.summary.highest[index],
+                        _ => book.summary.average[index],
                     };
                     digits(&mut number, value);
                     self.put(&number);
@@ -326,27 +326,21 @@ impl Sums {
     }
 }
 
-/// What the ZIP says of each part before its bytes can be read, and what the
-/// summary says of the recording.
-pub struct Book {
+/// What a recording adds up to.
+pub struct Summary {
     rows: u32,
     /// Elapsed seconds of the last row.
-    last: u32,
+    pub last: u32,
     /// Thousandths of a mAh and of a Wh.
-    charge: u32,
-    energy: u32,
+    pub charge: u32,
+    pub energy: u32,
     /// Of mV, mA and mW. The charge has none.
-    highest: [u32; SERIES.len()],
-    average: [u32; SERIES.len()],
-    /// Up to the last row written, which is where the next read goes on.
-    sums: Cell<Sums>,
-    /// Size and CRC-32.
-    parts: [(usize, u32); NAMES.len()],
+    pub highest: [u32; SERIES.len()],
+    pub average: [u32; SERIES.len()],
 }
 
-impl Book {
-    /// `None` without readings: a chart of nothing is no valid workbook.
-    /// Goes through the whole recording, and writes about 0.8 MB for its CRC.
+impl Summary {
+    /// `None` without readings. Goes through the whole recording.
     pub fn new(disk: &Disk<'_>) -> Option<Self> {
         let mut sums = Sums::default();
         let mut highest = [0; SERIES.len()];
@@ -363,13 +357,32 @@ impl Book {
             return None;
         }
         let rows = sums.rows as u64;
-        let mut book = Self {
+        Some(Self {
             rows: rows as u32,
             last: sums.time,
             charge: ((sums.charge * 5 + 9) / 18) as u32,
             energy: ((sums.energy + 1_800_000) / 3_600_000) as u32,
             highest,
             average: totals.map(|total| ((total + rows / 2) / rows) as u32),
+        })
+    }
+}
+
+/// The summary, and what the ZIP says of each part before its bytes can be read.
+pub struct Book {
+    summary: Summary,
+    /// Up to the last row written, which is where the next read goes on.
+    sums: Cell<Sums>,
+    /// Size and CRC-32.
+    parts: [(usize, u32); NAMES.len()],
+}
+
+impl Book {
+    /// `None` without readings: a chart of nothing is no valid workbook.
+    /// Writes about 0.8 MB for its CRC.
+    pub fn new(disk: &Disk<'_>) -> Option<Self> {
+        let mut book = Self {
+            summary: Summary::new(disk)?,
             sums: Cell::default(),
             parts: [(0, 0); NAMES.len()],
         };
@@ -401,7 +414,7 @@ impl Book {
         }
         if part == SHEET {
             out.put(b"</row>");
-            let end = out.at + self.rows as usize * ROW.len();
+            let end = out.at + self.summary.rows as usize * ROW.len();
             // Straight to the first row wanted.
             let mut n = out.from.saturating_sub(out.at) / ROW.len();
             out.at += n * ROW.len();

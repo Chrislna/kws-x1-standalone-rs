@@ -327,19 +327,21 @@ fn be32(bytes: &[u8], offset: usize) -> u32 {
 const USB_ID: UsbVidPid = UsbVidPid(0x16c0, 0x27df);
 
 /// Call only in export boot, with USB pins unclaimed and the output disconnected.
-pub unsafe fn run(hclk: u32, disk: Disk<'_>) {
+/// Serves the disk until `leave` says so, and then returns true.
+pub unsafe fn run(hclk: u32, disk: Disk<'_>, leave: impl FnMut() -> bool) -> bool {
     use hc32f460_hal::gpio::{AnalogPin, Port};
     // SAFETY: the USB PHY exclusively owns these dedicated pads.
     let _data_pins = unsafe { [AnalogPin::new(Port::A, 11), AnalogPin::new(Port::A, 12)] };
     // SAFETY: export boot is the only application user of USBFS.
     let Some(bus) = (unsafe { Bus::start(hclk) }) else {
-        return;
+        return false;
     };
-    serve(bus, disk);
+    let left = serve(bus, disk, leave).is_some();
     crate::usb_bus::detach();
+    left
 }
 
-fn serve(bus: Bus, disk: Disk<'_>) -> Option<()> {
+fn serve(bus: Bus, disk: Disk<'_>, mut leave: impl FnMut() -> bool) -> Option<()> {
     // Milliamps advertised by the tested bus-powered export.
     const MAX_POWER_MA: usize = 100;
     let allocator = UsbBusAllocator::new(bus);
@@ -353,7 +355,7 @@ fn serve(bus: Bus, disk: Disk<'_>) -> Option<()> {
         .max_power(MAX_POWER_MA)
         .ok()?
         .build();
-    loop {
+    while !leave() {
         device.poll(&mut [&mut storage]);
         if device.state() == UsbDeviceState::Configured
             && let Err(error) = storage.transfer()
@@ -362,4 +364,5 @@ fn serve(bus: Bus, disk: Disk<'_>) -> Option<()> {
             storage.invalid_cbw();
         }
     }
+    Some(())
 }

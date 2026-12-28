@@ -68,6 +68,8 @@ SECTIONS
     /* Likewise the settings page, which the meter task draws only for the button
      * task's input. */
     *(.text.*_8meter_ui8settings17draw_settings_for*);
+    /* And what the saved recording's options open. */
+    *(.text.*_8firmware8csv_lite12draw_options* .text.*_8meter_ui6logger11csv_options* .text.*_8meter_ui6logger11csv_confirm* .text.*_8meter_ui3lab11csv_summary*);
     /* The PD offer lookup serves only the PD pages and the overview's protocol,
      * which the meter task draws after the upper check. */
     *(.text.*_8firmware2pd5offer* .rodata.*_8firmware2pd5offer*);

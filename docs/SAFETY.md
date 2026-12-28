@@ -516,6 +516,10 @@ sniffer, so a PC with PD is not left unanswered and does not cycle VBUS again; t
 session runs on the interrupt executor beside the polled USB loop. Measured 5 V is
 still required. USB data with the slider ON, and both at once, have not been validated
 on hardware.
+In INSTRUMENTS, Back ends the export: USB detaches and the MCU resets. If a sink
+session has seen an offer, the PD task first ends it with the restart above, and the
+MCU resets alone 6 s later if that did not. Leaving with Back works on a real meter;
+which of the two paths it took there is not known.
 The INSTRUMENTS build also clears the Lite recording at runtime, in either slider
 position and without the 5 V check, after a separate two-second hold and never
 while recording. The meter task erases one recognized sector at a time, 100 ms

@@ -847,7 +847,7 @@ pub fn draw_scope<D: Target>(
                 | GraphFocus::Csv(_),
             ) => "",
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-            Some(GraphFocus::Options(..) | GraphFocus::Confirm(..)) => "",
+            Some(GraphFocus::Options(..) | GraphFocus::Confirm(..) | GraphFocus::Summary(_)) => "",
             #[cfg(feature = "charging-logs")]
             Some(GraphFocus::Trace) => "< > trace  OK time",
             #[cfg(feature = "charging-logs")]

@@ -148,11 +148,12 @@ mod saved_recording {
         let mut nav = open();
         // The hold that opens the options picks none, however long it lasts.
         let (input, _) = hold(&mut nav, OK, 10_000);
-        assert_eq!(input.page, options(CsvAction::Export));
+        assert_eq!(input.page, options(CsvAction::Summary));
         hold(&mut nav, 0, 200);
+        assert_eq!(press(&mut nav, RIGHT, 0).page, options(CsvAction::Export));
         if action == CsvAction::Erase {
             assert_eq!(press(&mut nav, RIGHT, 0).page, options(CsvAction::Erase));
-            assert_eq!(press(&mut nav, RIGHT, 0).page, options(CsvAction::Export));
+            assert_eq!(press(&mut nav, RIGHT, 0).page, options(CsvAction::Summary));
             assert_eq!(press(&mut nav, LEFT, 0).page, options(CsvAction::Erase));
         }
         assert_eq!(press(&mut nav, OK, 0).page, asks(action));
@@ -164,6 +165,35 @@ mod saved_recording {
         assert_eq!((input.csv_erase, input.csv_toggle), (0, 0));
         assert_eq!((input.graph_reset, input.reset_hold), (0, 0));
         assert_eq!(input.settings, Settings::default());
+    }
+
+    #[test]
+    fn the_summary_opens_with_ok_and_only_returns_to_the_options() {
+        const SUMMARY: Page = Page::Open(Open::Graph(GraphFocus::Summary(GraphTrace::Voltage)));
+        let mut nav = open();
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        for leave in [OK, BACK] {
+            assert_eq!(press(&mut nav, OK, 0).page, SUMMARY);
+            for keys in [LEFT, RIGHT] {
+                let (input, commands) = hold(&mut nav, keys, 3_000);
+                assert_eq!((input.page, commands), (SUMMARY, vec![]));
+                hold(&mut nav, 0, 200);
+            }
+            let input = press(&mut nav, leave, 0);
+            assert_eq!(input.page, options(CsvAction::Summary));
+            untouched(input);
+        }
+        // Held for long, OK does no more than a tap.
+        press(&mut nav, OK, 0);
+        let (long, commands) = hold(&mut nav, OK, 5_000);
+        let (end, _) = hold(&mut nav, 0, 200);
+        assert_eq!((end.page, commands), (options(CsvAction::Summary), vec![]));
+        untouched(long);
+        untouched(end);
+        // Without a recording there is nothing to add up.
+        nav.csv_ready = false;
+        assert_eq!(press(&mut nav, OK, 0).page, CURVE);
     }
 
     #[test]
@@ -242,6 +272,7 @@ mod saved_recording {
         let mut nav = open();
         hold(&mut nav, OK, 600);
         hold(&mut nav, 0, 200);
+        press(&mut nav, RIGHT, 0);
         nav.csv_ready = false;
         let (gone, commands) = hold(&mut nav, OK, 100);
         assert_eq!(commands, []);
@@ -251,6 +282,7 @@ mod saved_recording {
         nav.csv_ready = true;
         hold(&mut nav, OK, 600);
         hold(&mut nav, 0, 200);
+        press(&mut nav, RIGHT, 0);
         let (long, commands) = hold(&mut nav, OK, 5_000);
         assert_eq!((long.page, commands), (asks(CsvAction::Export), vec![]));
         hold(&mut nav, 0, 200);

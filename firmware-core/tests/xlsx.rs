@@ -6,7 +6,7 @@ use firmware_core::{
     charging_log::{SECTOR, SECTORS},
     csv_lite::{BLOCK_BYTES, BLOCKS, CAPACITY, Disk, Recorder, Sectors},
     settings::CsvInterval,
-    xlsx::{Book, most},
+    xlsx::{Book, Summary, most},
 };
 
 type Flash = [[u8; SECTOR]; SECTORS];
@@ -338,9 +338,18 @@ fn short_recordings_and_other_paces_export_too() {
 fn an_hour_at_two_amps_is_two_amp_hours() {
     for every in CsvInterval::ALL {
         let rows = 3600 / usize::from(every.seconds()) + 1;
-        let parts = export(&record(rows, every, |_| (5000, 2000)), "steady.xlsx");
+        let flash = record(rows, every, |_| (5000, 2000));
+        let parts = export(&flash, "steady.xlsx");
         let measures = [[5.0; 2], [2.0; 2], [10.0; 2]];
         assert_eq!(summary(&parts), (3600.0, 2000.0, 10.0, measures));
+        // The meter's own page has the same.
+        let page = Summary::new(&Disk::new(slices(&flash))).unwrap();
+        assert_eq!(
+            (page.last, page.charge, page.energy),
+            (3600, 2_000_000, 10_000)
+        );
+        assert_eq!(page.highest[..3], [5000, 2000, 10_000]);
+        assert_eq!(page.average[..3], [5000, 2000, 10_000]);
         let rows = cells(&parts);
         assert_eq!(rows[(rows.len() - 1) / 2][4], 1000.0);
     }
@@ -401,6 +410,7 @@ fn nothing_recorded_offers_no_workbook() {
     let flash = [[255; SECTOR]; SECTORS];
     let disk = Disk::new(slices(&flash)).with_workbook();
     assert!(Book::new(&disk).is_none());
+    assert!(Summary::new(&disk).is_none());
     let files = files(&disk);
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].0, "MEDIDAS.CSV");

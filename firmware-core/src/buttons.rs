@@ -585,13 +585,23 @@ pub enum GraphFocus {
     /// Whether to do it.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     Confirm(GraphTrace, CsvAction),
+    /// What it adds up to.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    Summary(GraphTrace),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CsvAction {
+    /// Show what it adds up to.
+    Summary,
     /// Restart as a USB drive.
     Export,
     Erase,
+}
+
+impl CsvAction {
+    /// In the order shown.
+    pub const ALL: [Self; 3] = [Self::Summary, Self::Export, Self::Erase];
 }
 
 /// What Left/Right change on the open ripple tab, in OK's order.
@@ -2060,14 +2070,14 @@ impl<const LOGS: bool> Navigation<LOGS> {
         None
     }
 
-    /// OK on the options: ask, if there is a recording to act on.
+    /// OK on the options: show or ask, if there is a recording to act on.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     fn pick_csv(&mut self, trace: GraphTrace, action: CsvAction) {
         self.answer = Default::default();
-        self.input.page = Page::Open(Open::Graph(if self.csv_ready {
-            GraphFocus::Confirm(trace, action)
-        } else {
-            GraphFocus::Csv(trace)
+        self.input.page = Page::Open(Open::Graph(match action {
+            _ if !self.csv_ready => GraphFocus::Csv(trace),
+            CsvAction::Summary => GraphFocus::Summary(trace),
+            _ => GraphFocus::Confirm(trace, action),
         }));
     }
 
@@ -2161,10 +2171,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
             #[cfg(feature = "instruments")]
             match focus {
                 GraphFocus::Csv(trace) => {
-                    let options = GraphFocus::Options(trace, CsvAction::Export);
+                    let options = GraphFocus::Options(trace, CsvAction::Summary);
                     self.input.page = Page::Open(Open::Graph(options));
                 }
                 GraphFocus::Options(trace, action) => self.pick_csv(trace, action),
+                GraphFocus::Summary(_) => self.back(),
                 _ => {}
             }
             return Some(None);
@@ -2301,6 +2312,10 @@ impl<const LOGS: bool> Navigation<LOGS> {
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             Page::Open(Open::Graph(GraphFocus::Options(trace, _))) => {
                 Page::Open(Open::Graph(GraphFocus::Csv(trace)))
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            Page::Open(Open::Graph(GraphFocus::Summary(trace))) => {
+                Page::Open(Open::Graph(GraphFocus::Options(trace, CsvAction::Summary)))
             }
             Page::Groups(Tab::Overview) => Page::Settings(SettingsFocus::default()),
             Page::Groups(_) | Page::Settings(SettingsFocus::Row(_)) => Page::default(),
@@ -2503,14 +2518,11 @@ impl<const LOGS: bool> Navigation<LOGS> {
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             Page::Open(Open::Graph(GraphFocus::Options(_, action))) => {
-                *action = match action {
-                    CsvAction::Export => CsvAction::Erase,
-                    CsvAction::Erase => CsvAction::Export,
-                };
+                *action = cycle(&CsvAction::ALL, *action as usize, forward);
             }
             // Its own keys answer it ([`Self::confirm_csv`]).
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-            Page::Open(Open::Graph(GraphFocus::Confirm(..))) => {}
+            Page::Open(Open::Graph(GraphFocus::Confirm(..) | GraphFocus::Summary(_))) => {}
             #[cfg(not(feature = "charging-logs"))]
             Page::Open(Open::Graph(
                 focus @ (GraphFocus::History | GraphFocus::CursorA | GraphFocus::CursorB),
@@ -2611,6 +2623,12 @@ impl<const LOGS: bool> Navigation<LOGS> {
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         if let Page::Open(Open::Graph(GraphFocus::Options(trace, action))) = self.input.page {
             self.pick_csv(trace, action);
+            return None;
+        }
+        // Back to the options, as with BACK.
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if let Page::Open(Open::Graph(GraphFocus::Summary(_))) = self.input.page {
+            self.back();
             return None;
         }
         let input = &mut self.input;
