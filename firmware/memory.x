@@ -64,13 +64,15 @@ SECTIONS
     *(.text.*_13firmware_core12charging_log4seal* .text.*_13firmware_core12charging_log10block_tail* .text.*_13firmware_core12charging_log13snapshot_tail* .text.*_10heatshrink7encoder* .text.*_13firmware_core7buttons*10Navigation*5chord*);
     /* Menu steps, too: only the button task takes them. Lite's main region has
      * no room left for them. */
-    *(.text.*_13firmware_core7buttons*10Navigation*E4step*);
+    *(.text.*_13firmware_core7buttons*10Navigation*E4step* .text.*_13firmware_core7buttons*10Navigation*E4back* .text.*_13firmware_core7buttons*10Navigation*E8pick_csv*);
     /* Likewise the settings page, which the meter task draws only for the button
      * task's input. */
     *(.text.*_8meter_ui8settings17draw_settings_for*);
     /* And the cable's page, and what the saved recording's options open. */
     *(.text.*_13firmware_core3lab*5Droop3fit* .text.*_8meter_ui3lab5cable*);
     *(.text.*_8firmware8csv_lite12draw_options* .text.*_8meter_ui6logger11csv_options* .text.*_8meter_ui6logger11csv_confirm* .text.*_8meter_ui3lab11csv_summary*);
+    /* What a confirmed erase does, too. */
+    *(.text.*_8firmware8csv_lite*6Writer5erase* .text.*_13firmware_core8csv_lite*5Clear5first*);
     /* The PD offer lookup serves only the PD pages and the overview's protocol,
      * which the meter task draws after the upper check. */
     *(.text.*_8firmware2pd5offer* .rodata.*_8firmware2pd5offer*);

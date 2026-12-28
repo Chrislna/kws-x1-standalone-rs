@@ -23,6 +23,7 @@ use anyhow::{Context, Result};
 use embedded_graphics::pixelcolor::Rgb565;
 use firmware_core::buttons::{Detail, Level, QcOffer, RippleFocus, SettingsFocus, Tab};
 use firmware_core::calibration::{Calibration, Quantity, Step, Wizard};
+use firmware_core::charging_log::SECTORS;
 use firmware_core::energy::Totals;
 use firmware_core::pd_cable::{CableReport, CableStatus};
 use firmware_core::pd_cable_modes::{Discovery, Status as ModesStatus};
@@ -630,6 +631,8 @@ const SUMMARY: usize = 0;
 const EXPORT: usize = 1;
 #[cfg(feature = "instruments")]
 const ERASE: usize = 2;
+#[cfg(feature = "instruments")]
+const FREE: usize = 3;
 
 #[cfg(feature = "instruments")]
 const fn csv_action(row: usize) -> firmware_core::buttons::CsvAction {
@@ -671,9 +674,17 @@ fn csv_summary_of(canvas: &mut Canvas, summary: &firmware_core::xlsx::Summary) {
 /// What to do with the saved recording.
 #[cfg(feature = "instruments")]
 fn csv_options<const ROW: usize>(canvas: &mut Canvas) -> Result<()> {
+    csv_options_with::<ROW, true, { SECTORS }>(canvas)
+}
+
+/// The same with other data in all but `USABLE` of the recording's sectors.
+#[cfg(feature = "instruments")]
+fn csv_options_with<const ROW: usize, const SAVED: bool, const USABLE: usize>(
+    canvas: &mut Canvas,
+) -> Result<()> {
     let mut strip = Vec::new();
     let header = tabs(Tab::Graph, Level::Page, false, &mut strip);
-    ui::logger::csv_options(canvas, &header, csv_action(ROW));
+    ui::logger::csv_options(canvas, &header, csv_action(ROW), SAVED, USABLE);
     Ok(())
 }
 
@@ -1957,6 +1968,7 @@ fn help(canvas: &mut Canvas, page: firmware_core::buttons::ShortcutPage) {
         SettingsFocus::Shortcuts(page),
         settings_store::Status::Saved,
         0,
+        SECTORS,
     );
 }
 
@@ -1973,14 +1985,27 @@ fn settings_for<const LOGS: bool>(canvas: &mut Canvas) -> Result<()> {
         SettingsFocus::EnergyMemory,
         settings_store::Status::Saved,
         0,
+        SECTORS,
     );
     Ok(())
 }
 
 fn settings_csv_interval(canvas: &mut Canvas) -> Result<()> {
+    settings_csv_usable::<{ SECTORS }>(canvas, CsvInterval::Seconds30)
+}
+
+/// Other data keeps a recording out of one of its sectors.
+fn settings_csv_taken(canvas: &mut Canvas) -> Result<()> {
+    settings_csv_usable::<4>(canvas, CsvInterval::Seconds3)
+}
+
+fn settings_csv_usable<const USABLE: usize>(
+    canvas: &mut Canvas,
+    csv_interval: CsvInterval,
+) -> Result<()> {
     let settings = Settings {
         brightness: 4,
-        csv_interval: CsvInterval::Seconds30,
+        csv_interval,
         ..Settings::default()
     };
     ui::draw_settings_for::<false>(
@@ -1990,6 +2015,7 @@ fn settings_csv_interval(canvas: &mut Canvas) -> Result<()> {
         SettingsFocus::CsvInterval,
         settings_store::Status::Saved,
         0,
+        USABLE,
     );
     Ok(())
 }
@@ -2011,6 +2037,7 @@ fn settings_csv_auto<const END: u16>(canvas: &mut Canvas) -> Result<()> {
         SettingsFocus::CsvInterval,
         settings_store::Status::Saved,
         0,
+        SECTORS,
     );
     Ok(())
 }
@@ -2175,6 +2202,10 @@ fn main() -> Result<()> {
         #[cfg(feature = "instruments")]
         ("csv_options_erase", csv_options::<ERASE>),
         #[cfg(feature = "instruments")]
+        ("csv_options_free", csv_options_with::<FREE, true, 4>),
+        #[cfg(feature = "instruments")]
+        ("csv_options_only_free", csv_options_with::<FREE, false, 0>),
+        #[cfg(feature = "instruments")]
         ("csv_summary", csv_summary),
         #[cfg(feature = "instruments")]
         ("csv_summary_wide", csv_summary_wide),
@@ -2185,9 +2216,12 @@ fn main() -> Result<()> {
         #[cfg(feature = "instruments")]
         ("csv_erase", csv_confirm::<ERASE, 8>),
         #[cfg(feature = "instruments")]
+        ("csv_free", csv_confirm::<FREE, 8>),
+        #[cfg(feature = "instruments")]
         ("csv_busy", csv_busy),
         ("csv_started", csv_started),
         ("settings_csv_interval", settings_csv_interval),
+        ("settings_csv_taken", settings_csv_taken),
         #[cfg(feature = "instruments")]
         ("settings_csv_auto", settings_csv_auto::<30>),
         #[cfg(feature = "instruments")]
@@ -3354,6 +3388,7 @@ mod tests {
                 focus,
                 status,
                 0,
+                SECTORS,
             );
             canvas.0
         };
@@ -3401,6 +3436,7 @@ mod tests {
         let menu = drawn_text(settings_csv_interval, 1 << 2);
         assert!(menu.contains("30s"), "{menu}");
         assert_eq!(bottom(settings_csv_interval), "OK done  lasts up to 42h37m");
+        assert_eq!(bottom(settings_csv_taken), "OK done  lasts up to 3h24m");
         #[cfg(feature = "instruments")]
         {
             let menu = drawn_text(settings_csv_auto::<30>, 1 << 2);
@@ -3430,7 +3466,22 @@ mod tests {
             ] {
                 assert!(page.contains(part), "{part}: {page}");
             }
-            for asks in [csv_confirm::<EXPORT, 0>, csv_confirm::<ERASE, 0>] {
+            // The other data has its row only when there is some, and is all
+            // there is without a recording.
+            let page = |draw| drawn_text(draw, 1 << 2);
+            assert!(!page(csv_options::<SUMMARY>).contains("FREE"));
+            let free = page(csv_options_with::<FREE, true, 4>);
+            for part in ["SUMMARY", "FREE MEMORY", "Blocks with other data: 1 of 5"] {
+                assert!(free.contains(part), "{part}: {free}");
+            }
+            let only = page(csv_options_with::<FREE, false, 0>);
+            assert!(only.contains("NO SAVED RECORDING") && only.contains(": 5 of 5"));
+            assert!(!only.contains("SUMMARY") && !only.contains("ERASE"));
+            for asks in [
+                csv_confirm::<EXPORT, 0>,
+                csv_confirm::<ERASE, 0>,
+                csv_confirm::<FREE, 0>,
+            ] {
                 assert_eq!(bottom(asks), "hold OK 2s  BACK cancel");
             }
             assert_eq!(bottom(csv_restarting), "BACK cancel");
@@ -3510,6 +3561,7 @@ mod tests {
                 SettingsFocus::Brightness,
                 settings_store::Status::Saved,
                 0,
+                SECTORS,
             );
             // The bars stand on the row's last line, inside the frame around
             // them: only the frame itself touches its sides.

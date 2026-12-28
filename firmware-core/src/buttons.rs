@@ -597,11 +597,22 @@ pub enum CsvAction {
     /// Restart as a USB drive.
     Export,
     Erase,
+    /// Erase what keeps a recording out of some sectors, which is not one.
+    Free,
 }
 
 impl CsvAction {
     /// In the order shown.
-    pub const ALL: [Self; 3] = [Self::Summary, Self::Export, Self::Erase];
+    pub const ALL: [Self; 4] = [Self::Summary, Self::Export, Self::Erase, Self::Free];
+
+    /// Whether it is offered: most need a `saved` recording, and freeing memory
+    /// needs `other` data in it.
+    pub fn offered(self, saved: bool, other: bool) -> bool {
+        match self {
+            Self::Free => other,
+            _ => saved,
+        }
+    }
 }
 
 /// What Left/Right change on the open ripple tab, in OK's order.
@@ -1152,6 +1163,9 @@ pub struct Input {
     /// saved recording.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub csv_erase: u8,
+    /// Likewise, to erase the other data in the recording's sectors.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub csv_free: u8,
     /// Snapshot request counter: the meter task saves the shown page when
     /// it changes.
     pub snapshot: u8,
@@ -1318,6 +1332,9 @@ pub struct Navigation<const LOGS: bool = true> {
     /// There is a saved recording and nothing is using it.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub csv_ready: bool,
+    /// Some of its sectors hold other data, and nothing is using them.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub csv_other: bool,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub event_target: crate::lab::Target,
     /// The mOhm measured now ([`crate::lab::Droop::mohm`]), 0 for none.
@@ -2067,18 +2084,22 @@ impl<const LOGS: bool> Navigation<LOGS> {
             return Some(PdCommand::Restart);
         }
         if accepted {
-            self.input.csv_erase = self.input.csv_erase.wrapping_add(1);
+            let asked = match action {
+                CsvAction::Free => &mut self.input.csv_free,
+                _ => &mut self.input.csv_erase,
+            };
+            *asked = asked.wrapping_add(1);
         }
         self.input.page = Page::Open(Open::Graph(GraphFocus::Csv(trace)));
         None
     }
 
-    /// OK on the options: show or ask, if there is a recording to act on.
+    /// OK on the options: show or ask, if there is something to act on.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     fn pick_csv(&mut self, trace: GraphTrace, action: CsvAction) {
         self.answer = Default::default();
         self.input.page = Page::Open(Open::Graph(match action {
-            _ if !self.csv_ready => GraphFocus::Csv(trace),
+            _ if !action.offered(self.csv_ready, self.csv_other) => GraphFocus::Csv(trace),
             CsvAction::Summary => GraphFocus::Summary(trace),
             _ => GraphFocus::Confirm(trace, action),
         }));
@@ -2179,7 +2200,12 @@ impl<const LOGS: bool> Navigation<LOGS> {
             #[cfg(feature = "instruments")]
             match focus {
                 GraphFocus::Csv(trace) => {
-                    let options = GraphFocus::Options(trace, CsvAction::Summary);
+                    let first = if self.csv_ready {
+                        CsvAction::Summary
+                    } else {
+                        CsvAction::Free
+                    };
+                    let options = GraphFocus::Options(trace, first);
                     self.input.page = Page::Open(Open::Graph(options));
                 }
                 GraphFocus::Options(trace, action) => self.pick_csv(trace, action),
@@ -2526,7 +2552,10 @@ impl<const LOGS: bool> Navigation<LOGS> {
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             Page::Open(Open::Graph(GraphFocus::Options(_, action))) => {
-                *action = cycle(&CsvAction::ALL, *action as usize, forward);
+                let keep = |action: CsvAction| action.offered(self.csv_ready, self.csv_other);
+                if let Some(next) = cycle_where(&CsvAction::ALL, *action as usize, forward, keep) {
+                    *action = next;
+                }
             }
             // Its own keys answer it ([`Self::confirm_csv`]).
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]

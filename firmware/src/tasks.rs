@@ -146,6 +146,9 @@ static CABLE: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new
 /// The saved recording can be exported or erased; kept while its curve is open.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 static CSV_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Other data takes up part of the recording's memory; kept likewise.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+static CSV_OTHER: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// When the button behind the last change on screen moved, for KEY-FRAME; 0 once taken.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]

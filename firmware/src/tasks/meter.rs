@@ -307,7 +307,11 @@ pub async fn meter_task(
             }
             #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
             if input.csv_erase != update.csv_erase {
-                csv.erase(now.as_millis());
+                csv.erase(now.as_millis(), firmware_core::csv_lite::Clear::Recording);
+            }
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if input.csv_free != update.csv_free {
+                csv.erase(now.as_millis(), firmware_core::csv_lite::Clear::Other);
             }
             #[cfg(feature = "charging-logs")]
             {
@@ -409,6 +413,7 @@ pub async fn meter_task(
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         if reviewing {
             super::CSV_READY.store(csv.ready(), Ordering::Relaxed);
+            super::CSV_OTHER.store(csv.other(), Ordering::Relaxed);
         }
         #[cfg(not(feature = "charging-logs"))]
         let inspecting = matches!(
@@ -825,6 +830,10 @@ pub async fn meter_task(
                     digits: &digits,
                     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
                     recording: csv.recording(),
+                    #[cfg(not(feature = "charging-logs"))]
+                    csv_usable: csv.usable(),
+                    #[cfg(feature = "charging-logs")]
+                    csv_usable: 0,
                     ripple_reading: ripple_reading.as_ref(),
                     ripple_reference,
                     ripple_clock_hz,
@@ -936,6 +945,8 @@ struct FrameState<'a> {
     digits: &'a ui::Digits,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     recording: bool,
+    /// Sectors a CSV recording can use.
+    csv_usable: usize,
     ripple_reading: Option<&'a firmware_core::ripple::Reading>,
     ripple_reference: Option<u16>,
     ripple_clock_hz: Option<u32>,
@@ -1039,7 +1050,14 @@ fn draw_view(
             | button_logic::GraphFocus::Confirm(..)
             | button_logic::GraphFocus::Summary(_)),
         )) => {
-            crate::csv_lite::draw_options(canvas, header, focus, state.recording, input);
+            crate::csv_lite::draw_options(
+                canvas,
+                header,
+                focus,
+                state.recording,
+                state.csv_usable,
+                input,
+            );
             None
         }
         View::Graph(focus) => {
@@ -1293,6 +1311,7 @@ fn draw_view(
                 focus,
                 SETTINGS_SAVE.try_get().unwrap_or_default(),
                 input.reset_hold,
+                state.csv_usable,
             );
             None
         }

@@ -11,6 +11,7 @@ use embassy_time::{Instant, Timer};
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 use firmware_core::{
     buttons::{BACK, GraphFocus, PdCommand},
+    csv_lite::Clear,
     settings::NextBoot,
     xlsx::Summary,
 };
@@ -52,6 +53,7 @@ pub fn draw_options(
     header: &ui::Header<'_>,
     focus: GraphFocus,
     recording: bool,
+    usable: usize,
     input: &firmware_core::buttons::Input,
 ) {
     let (GraphFocus::Options(trace, _)
@@ -63,11 +65,14 @@ pub fn draw_options(
     if recording {
         return ui::logger::csv_busy(canvas, header);
     }
-    if format::saved(sectors()).is_none() {
+    let saved = format::saved(sectors()).is_some();
+    if !saved && usable == SECTORS {
         return draw_saved(canvas, header, trace);
     }
     match focus {
-        GraphFocus::Options(_, action) => ui::logger::csv_options(canvas, header, action),
+        GraphFocus::Options(_, action) => {
+            ui::logger::csv_options(canvas, header, action, saved, usable);
+        }
         GraphFocus::Confirm(_, action) => {
             let restarting = input.settings.next_boot == NextBoot::ExportCsv;
             ui::logger::csv_confirm(canvas, header, action, restarting, input.reset_hold);
@@ -99,6 +104,8 @@ fn commit(index: usize, offset: usize, words: [u32; 2]) -> bool {
 pub struct Writer {
     recorder: Recorder,
     toast_until: u64,
+    /// [`format::usable`], which reads every sector: kept until that can change.
+    usable: Option<usize>,
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     eraser: format::Eraser,
     /// What the toast says about erasing.
@@ -107,6 +114,12 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// Sectors a recording can use. The ones it has taken are among them, so this
+    /// stays the same while it runs.
+    pub fn usable(&mut self) -> usize {
+        *self.usable.get_or_insert_with(|| format::usable(sectors()))
+    }
+
     pub fn toggle(&mut self, now: u64, every: firmware_core::settings::CsvInterval) {
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         {
@@ -128,13 +141,28 @@ impl Writer {
     /// There is a saved recording and nothing is using it.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub fn ready(&self) -> bool {
-        !self.recording() && !self.eraser.running() && format::saved(sectors()).is_some()
+        self.idle() && format::saved(sectors()).is_some()
     }
 
-    /// A confirmed request to erase the saved recording, never a running one.
+    /// Some sectors hold other data, and nothing is using them.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
-    pub fn erase(&mut self, now: u64) {
-        if self.eraser.start(now, self.recorder.status, sectors()) {
+    pub fn other(&mut self) -> bool {
+        self.idle() && self.usable() < SECTORS
+    }
+
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    fn idle(&self) -> bool {
+        !self.recording() && !self.eraser.running()
+    }
+
+    /// A confirmed request to erase the saved recording, never a running one, or
+    /// the other data.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn erase(&mut self, now: u64, what: Clear) {
+        if self
+            .eraser
+            .start(now, what, self.recorder.status, sectors())
+        {
             self.say(now, "ERASING");
         }
     }
@@ -149,6 +177,7 @@ impl Writer {
     /// is over.
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub async fn erase_step(&mut self, now: u64) -> bool {
+        let what = self.eraser.what();
         let message = match self.eraser.step(now, sectors()) {
             None => return false,
             Some(format::Erase::Sector(i)) => {
@@ -163,9 +192,13 @@ impl Writer {
             }
             Some(format::Erase::Done) => {
                 self.recorder = Recorder::default();
-                "RECORDING ERASED"
+                match what {
+                    Clear::Recording => "RECORDING ERASED",
+                    Clear::Other => "MEMORY FREED",
+                }
             }
         };
+        self.usable = None;
         self.say(now, message);
         true
     }
@@ -190,6 +223,8 @@ impl Writer {
         {
             self.message = None;
         }
+        // A write that failed may have spoiled a sector.
+        self.usable = None;
         self.toast_until = now + 4000;
         true
     }

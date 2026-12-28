@@ -36,7 +36,7 @@ pub fn draw_settings<D: Target>(
     save_status: firmware_core::settings::SaveStatus,
     reset_hold: u8,
 ) {
-    draw_settings_for::<true>(target, header, settings, focus, save_status, reset_hold);
+    draw_settings_for::<true>(target, header, settings, focus, save_status, reset_hold, 0);
 }
 
 /// Draw the same rows the button task navigates in this build.
@@ -50,6 +50,8 @@ pub fn draw_settings_for<const LOGS: bool>(
     // The reset hold's progress over the calibration row, out of
     // [`RESET_STEPS`].
     reset_hold: u8,
+    // Sectors a CSV recording can use, for how long it may last.
+    #[cfg_attr(feature = "charging-logs", allow(unused_variables))] csv_usable: usize,
 ) {
     if !LOGS && let SettingsFocus::Shortcuts(page) = focus {
         shortcuts(target, page);
@@ -244,7 +246,7 @@ pub fn draw_settings_for<const LOGS: bool>(
             }
             #[cfg(not(feature = "charging-logs"))]
             SettingsFocus::CsvInterval => {
-                let seconds = firmware_core::csv_lite::CAPACITY as u32
+                let seconds = (csv_usable * firmware_core::csv_lite::ROWS_PER_SECTOR) as u32
                     * u32::from(settings.csv_interval.seconds());
                 lasts = Label::starting(b"OK done  lasts up to ")
                     .fixed(seconds / 3600, 0)

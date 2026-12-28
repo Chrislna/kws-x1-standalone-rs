@@ -369,7 +369,7 @@ fn block_tail(bytes: &[u8], blocks: bool) -> Option<usize> {
     (end < SECTOR && erased(&bytes[end..])).then_some(end)
 }
 
-fn erased(bytes: &[u8]) -> bool {
+pub(crate) fn erased(bytes: &[u8]) -> bool {
     bytes.iter().all(|&b| b == u8::MAX)
 }
 

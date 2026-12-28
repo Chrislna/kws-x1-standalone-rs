@@ -2,6 +2,29 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## Aprovechar toda la memoria de la grabación
+
+La grabación usa cinco bloques de memoria. Si alguno tiene datos que no son suyos, el
+medidor no lo toca y la grabación dura menos: con uno ocupado, a 3 s caben 3 h 24 min en
+vez de 4 h 15 min.
+
+- **El tiempo real.** En SETTINGS, al editar CSV EVERY, la última línea descuenta ahora
+  los bloques ocupados.
+- **FREE MEMORY.** Vacía esos bloques. En GRAPH, abre la grabación guardada con **OK + ←**,
+  mantén OK medio segundo y elige FREE MEMORY con las flechas. Pulsa OK y luego mantenlo
+  dos segundos, hasta que se llene la barra. BACK, una flecha o soltar antes cancelan. Al
+  acabar sale MEMORY FREED.
+
+- FREE MEMORY solo aparece si hay algún bloque ocupado, y debajo pone cuántos. También
+  sale sin ninguna grabación guardada.
+- No borra tu grabación, ni los ajustes, ni la calibración, ni la energía acumulada.
+- El medidor no sabe qué hay en esos bloques. Pueden ser registros de la versión completa
+  (Charging Logs) o una escritura que se cortó. No se pueden recuperar: si has usado la
+  versión completa y quieres esos registros, expórtalos antes con ella.
+- Si está grabando, primero hay que parar con izquierda + derecha.
+
+Funciona en un medidor real, que tenía un bloque ocupado.
+
 ## Comparar cables
 
 La página CABLE mide cuánto cae la tensión al subir la corriente y lo da en miliohmios
@@ -33,8 +56,8 @@ La página CABLE mide cuánto cae la tensión al subir la corriente y lo da en m
 - Sirve cualquier voltaje, mientras sea fijo. Empieza de nuevo cuando el cargador cambia,
   por ejemplo de 5 a 9 V o a 20 V.
 
-Funciona en un medidor real. Al cargar una batería externa a 20 V salió UNCLEAR, sin
-causa confirmada todavía.
+Funciona en un medidor real. Al cargar una batería externa a 20 V salió UNCLEAR porque
+ese cargador compensa la tensión con la carga.
 
 ## Resumen en pantalla y salir de la exportación con BACK
 
@@ -189,7 +212,7 @@ Funciona en un medidor real.
 - En SETTINGS, la fila CSV EVERY elige cada cuánto guarda una fila el CSV: 1, 3,
   10 o 30 s. De fábrica sigue en 3 s. Se conserva al apagar.
 - Con los cinco sectores libres caben 1 h 25 min, 4 h 15 min, 14 h 12 min o
-  42 h 37 min. Al editar, la última línea indica lo que cabe.
+  42 h 37 min. Al editar, la última línea indica lo que cabe de verdad.
 - Cada fila es la media de todas las lecturas de su intervalo. El cambio vale para
   la siguiente grabación: la que está en marcha sigue con el suyo.
 - Tiempo_s tiene ahora seis cifras, porque 42 h no caben en cinco. Las sesiones ya
@@ -708,13 +731,13 @@ exportar multiplicando las medias de tensión y corriente. El registro es indepe
 de la escala y de los cursores de GRAPH.
 
 Con los cinco sectores libres caben 5.115 filas: 4 h 15 min a 3 s. Los
-sectores con datos anteriores se respetan y reducen la capacidad. Al llenar
-el espacio se detiene la grabación. Una sesión guardada bloquea otra hasta
+sectores con datos anteriores se respetan y reducen la capacidad; FREE MEMORY los
+vacía si tú lo pides. Al llenar el espacio se detiene la grabación. Una sesión guardada bloquea otra hasta
 que la borres. Cada fila se verifica por separado. Tras perder alimentación
 se pueden leer las filas completas y la grabación no se reanuda sola.
 
-Lo más cómodo es exportar y borrar desde GRAPH, como explica el primer apartado de
-esta guía. También se puede con botones al enchufar:
+Lo más cómodo es exportar y borrar desde GRAPH, como explica «Exportar y borrar la
+grabación desde el medidor». También se puede con botones al enchufar:
 
 1. Detén la grabación y desconecta el medidor. Deja la salida vacía y pon
    OFF/PASS. Usa un cable de datos y un puerto USB de 5 V del ordenador.

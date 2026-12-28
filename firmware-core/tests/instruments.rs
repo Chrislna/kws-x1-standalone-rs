@@ -162,7 +162,10 @@ mod saved_recording {
         nav
     }
     fn untouched(input: Input) {
-        assert_eq!((input.csv_erase, input.csv_toggle), (0, 0));
+        assert_eq!(
+            (input.csv_erase, input.csv_free, input.csv_toggle),
+            (0, 0, 0)
+        );
         assert_eq!((input.graph_reset, input.reset_hold), (0, 0));
         assert_eq!(input.settings, Settings::default());
     }
@@ -235,13 +238,62 @@ mod saved_recording {
         }
     }
 
+    /// The other data is offered only when there is some, on its own without a
+    /// recording, and has its own request.
+    #[test]
+    fn other_data_is_freed_apart_from_the_recording() {
+        let mut nav = open();
+        nav.csv_other = true;
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        for action in [
+            CsvAction::Export,
+            CsvAction::Erase,
+            CsvAction::Free,
+            CsvAction::Summary,
+        ] {
+            assert_eq!(press(&mut nav, RIGHT, 0).page, options(action));
+        }
+        assert_eq!(press(&mut nav, LEFT, 0).page, options(CsvAction::Free));
+        for ready in [true, false] {
+            nav.csv_ready = ready;
+            assert_eq!(press(&mut nav, OK, 0).page, asks(CsvAction::Free));
+            hold(&mut nav, 0, 200);
+            // Letting go early asks for nothing.
+            hold(&mut nav, OK, 1_900);
+            let (left, commands) = hold(&mut nav, 0, 200);
+            assert_eq!((left.page, commands), (CURVE, vec![]));
+            untouched(left);
+            // Without a recording it is the only one, and the first.
+            nav.csv_ready = false;
+            hold(&mut nav, OK, 600);
+            assert_eq!(hold(&mut nav, 0, 200).0.page, options(CsvAction::Free));
+            for key in [LEFT, RIGHT] {
+                assert_eq!(press(&mut nav, key, 0).page, options(CsvAction::Free));
+            }
+        }
+        press(&mut nav, OK, 0);
+        hold(&mut nav, 0, 200);
+        let (done, commands) = hold(&mut nav, OK, 9_000);
+        assert_eq!((done.page, commands), (CURVE, vec![]));
+        assert_eq!((done.csv_free, done.csv_erase), (1, 0));
+        assert_eq!(done.settings, Settings::default());
+        // Once it is gone there is nothing to ask.
+        nav.csv_other = false;
+        hold(&mut nav, 0, 200);
+        hold(&mut nav, OK, 600);
+        hold(&mut nav, 0, 200);
+        assert_eq!(press(&mut nav, OK, 0).page, CURVE);
+        assert_eq!(hold(&mut nav, 0, 200).0.csv_free, 1);
+    }
+
     #[test]
     fn erasing_is_asked_for_once() {
         let mut nav = asked(CsvAction::Erase);
         let (done, commands) = hold(&mut nav, OK, 9_000);
         assert_eq!((done.page, done.csv_erase, commands), (CURVE, 1, vec![]));
         let (end, _) = hold(&mut nav, 0, 200);
-        assert_eq!((end.page, end.csv_erase), (CURVE, 1));
+        assert_eq!((end.page, end.csv_erase, end.csv_free), (CURVE, 1, 0));
         assert_eq!(end.settings, Settings::default());
         // A tap still leaves the curve.
         assert_eq!(press(&mut nav, OK, 0).page, Page::Tabs(Tab::Graph));

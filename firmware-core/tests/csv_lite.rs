@@ -2,7 +2,9 @@
 use firmware_core::{
     buttons::{BACK, LEFT, LOG_CHORD, Navigation, OK, Page, RIGHT, SNAPSHOT_CHORD},
     charging_log::{self, SECTOR, SECTORS},
-    csv_lite::{BLOCK_BYTES, BLOCKS, CAPACITY, Confirm, Disk, Recorder, Sectors, Status, owned},
+    csv_lite::{
+        BLOCK_BYTES, BLOCKS, CAPACITY, Confirm, Disk, Recorder, Sectors, Status, owned, usable,
+    },
     settings::{CsvInterval, Settings},
 };
 
@@ -339,6 +341,20 @@ fn saved_graph_survives_loss_of_recorder_and_ignores_invalid_first_row() {
 }
 
 #[test]
+fn a_recording_can_use_the_blank_sectors_and_its_own() {
+    let mut f = [[255; SECTOR]; SECTORS];
+    assert_eq!(usable(slices(&f)), SECTORS);
+    // One byte of anything else takes a sector up, wherever it is.
+    f[1][SECTOR - 1] = 0;
+    assert_eq!(usable(slices(&f)), SECTORS - 1);
+    let mut r = Recorder::default();
+    r.toggle(0, CsvInterval::Second1, slices(&f));
+    sample(&mut r, &mut f, 0, 5000, 100);
+    assert!(owned(&f[0], 0));
+    assert_eq!(usable(slices(&f)), SECTORS - 1);
+}
+
+#[test]
 fn erase_requires_release_then_two_seconds_of_ok_alone() {
     for key in [OK, SNAPSHOT_CHORD, LOG_CHORD] {
         let mut c = Confirm::default();
@@ -363,23 +379,23 @@ fn erase_requires_release_then_two_seconds_of_ok_alone() {
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 #[test]
 fn erasing_takes_only_its_own_sectors_one_at_a_time_and_frees_the_recorder() {
-    use firmware_core::csv_lite::{Erase, Eraser};
+    use firmware_core::csv_lite::{Clear, Erase, Eraser};
     let mut f = [[255; SECTOR]; SECTORS];
     // Another recorder's data in the second sector stays.
     f[1][..8].copy_from_slice(b"FOREIGN!");
     let mut eraser = Eraser::default();
-    assert!(!eraser.start(0, Status::Idle, slices(&f)) && !eraser.running());
+    assert!(!eraser.start(0, Clear::Recording, Status::Idle, slices(&f)) && !eraser.running());
     let mut r = Recorder::default();
     r.toggle(0, CsvInterval::Second1, slices(&f));
     for second in 0..2000 {
         sample(&mut r, &mut f, second * 1000, 5000, 100);
     }
     // Never while it records.
-    assert!(!eraser.start(5, r.status, slices(&f)));
+    assert!(!eraser.start(5, Clear::Recording, r.status, slices(&f)));
     assert_eq!(eraser.step(1_000_000, slices(&f)), None);
     r.toggle(2_000_000, CsvInterval::Second1, slices(&f));
     assert!(r.status == Status::Saved);
-    assert!(eraser.start(100, r.status, slices(&f)) && eraser.running());
+    assert!(eraser.start(100, Clear::Recording, r.status, slices(&f)) && eraser.running());
     let mut erased = vec![];
     let mut now = 100;
     while eraser.running() {
@@ -398,6 +414,75 @@ fn erasing_takes_only_its_own_sectors_one_at_a_time_and_frees_the_recorder() {
     assert!(csv(&f).lines().count() <= 1);
     // What said there was one before now starts.
     r.toggle(now, CsvInterval::Seconds3, slices(&f));
+    assert!(r.status == Status::Recording);
+}
+
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[test]
+fn freeing_takes_only_the_other_data_and_gives_a_recording_its_sectors_back() {
+    use firmware_core::csv_lite::{Clear, Erase, Eraser, ROWS_PER_SECTOR};
+    let run = |f: &mut Flash, status, what| {
+        let mut eraser = Eraser::default();
+        assert!(eraser.start(0, what, status, slices(f)));
+        assert!(eraser.what() == what);
+        // Nothing asked meanwhile takes its place.
+        for other in [Clear::Recording, Clear::Other] {
+            assert!(!eraser.start(0, other, status, slices(f)) && eraser.what() == what);
+        }
+        let mut erased = vec![];
+        for now in (0..2_000).step_by(10) {
+            if let Some(Erase::Sector(i)) = eraser.step(now, slices(f)) {
+                f[i] = [255; SECTOR];
+                erased.push(i);
+            }
+        }
+        assert!(!eraser.running());
+        erased
+    };
+    // A header left half written, in the last sector.
+    let mut f = [[255; SECTOR]; SECTORS];
+    f[4][..4].copy_from_slice(b"XCV1");
+    assert_eq!(usable(slices(&f)), 4);
+    let mut r = Recorder::default();
+    r.toggle(0, CsvInterval::Second1, slices(&f));
+    for second in 0..6_000 {
+        // What it has taken still counts as its own.
+        if second % 1_000 == 0 && r.status == Status::Recording {
+            assert_eq!(usable(slices(&f)), 4);
+            assert!(!Eraser::default().start(0, Clear::Other, r.status, slices(&f)));
+        }
+        sample(&mut r, &mut f, second * 1000, 5000, 100);
+    }
+    assert!(r.status == Status::Full);
+    assert_eq!(
+        Disk::new(slices(&f)).curve(GraphTrace::Voltage).count(),
+        4 * ROWS_PER_SECTOR
+    );
+    let recording = f;
+    assert_eq!(run(&mut f, r.status, Clear::Other), [4]);
+    // Every row is still there, and there is nothing else to free.
+    assert_eq!(f[..4], recording[..4]);
+    assert_eq!(usable(slices(&f)), SECTORS);
+    assert!(!Eraser::default().start(0, Clear::Other, r.status, slices(&f)));
+    assert_eq!(run(&mut f, r.status, Clear::Recording), [0, 1, 2, 3]);
+    assert_eq!(f, [[255; SECTOR]; SECTORS]);
+
+    // An old log reserves the blank sectors of its group: they free up with the
+    // one that holds the mark, and nothing is erased for them.
+    f[4][SECTOR - 20..SECTOR - 12]
+        .copy_from_slice(&[0x58, 0x53, 0x43, 0x31, 0x1e, 0x65, 0xa2, 0xd9]);
+    assert_eq!(usable(slices(&f)), 2);
+    assert_eq!(run(&mut f, Status::Idle, Clear::Other), [4]);
+    assert_eq!(usable(slices(&f)), SECTORS);
+
+    // With no room at all nothing records until it is freed.
+    f.iter_mut().for_each(|sector| sector[100] = 0);
+    assert_eq!(usable(slices(&f)), 0);
+    let mut r = Recorder::default();
+    r.toggle(0, CsvInterval::Second1, slices(&f));
+    assert!(r.status == Status::Occupied);
+    assert_eq!(run(&mut f, r.status, Clear::Other), [0, 1, 2, 3, 4]);
+    r.toggle(0, CsvInterval::Second1, slices(&f));
     assert!(r.status == Status::Recording);
 }
 

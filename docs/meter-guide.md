@@ -536,7 +536,8 @@ Missing readings leave gaps in elapsed time. Yellow **NO DATA** on Overview, or
 a yellow mark elsewhere, means that readings stopped and nothing is being saved.
 The journal
 holds 5,115 rows with all five sectors available: 1 h 25 min, 4 h 15 min,
-14 h 12 min or 42 h 37 min. Old log sectors are skipped.
+14 h 12 min or 42 h 37 min. Sectors holding other data are skipped, which shortens
+that; editing **CSV EVERY** shows the time there is.
 Recording never resumes automatically or replaces a saved session.
 
 Stop and disconnect the meter. Leave its output empty and set OFF/PASS.
@@ -556,7 +557,10 @@ The INSTRUMENTS build does both from its menu, in either slider position. Open t
 saved curve with **OK + Left** on Graph and hold OK for 0.5 s. Left and Right pick
 **SUMMARY**, **EXPORT TO PC** or **ERASE**, and OK opens it. The summary shows the
 duration, mAh, Wh, highest and average values, as in the workbook; OK or Back returns.
-The other two ask for a two-second hold of OK.
+The other two ask for a two-second hold of OK. **FREE MEMORY** appears, even without a
+recording, when other data takes up some of the five sectors: old logs of the full build,
+or a write that was cut short. After the same hold it erases those sectors for good and
+leaves the recording alone.
 Back, an arrow or letting go early cancels. A running recording must be stopped first.
 Export with the meter on a PC data port and nothing on its output: it restarts, which
 can cut its power for a moment, and mounts **KWS CSV**. It does not measure meanwhile;
@@ -1456,7 +1460,7 @@ energy persistence, timer mode and calibration. The full build also has
   preserves the accumulated time, including any previously saved time.
 - **`CSV EVERY`** (Lite only): `1s`, `3s` (default), `10s` or `30s` between the
   rows of a [CSV recording](#csv-lite). Saved. The bottom line shows how long a
-  recording lasts with all sectors free.
+  recording can last in the sectors free of other data.
 - **`CALIBRATION`**: `FACTORY` or `CUSTOM`. OK starts the calibration steps
   below; holding OK sweeps the row and, once full, restores the factory
   values. Saved.

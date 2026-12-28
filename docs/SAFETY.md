@@ -527,6 +527,11 @@ while recording. The meter task erases one recognized sector at a time, 100 ms
 apart, holding the I2C lease with the panel idle, as for energy saves. Up to five
 interrupt pauses follow each other; their effect on a live PD contract has not
 been validated on hardware.
+**FREE MEMORY**, offered only there and only when some of the five sectors are neither
+blank nor the recorder's own, erases those same sectors the same way after its own
+two-second hold. This is the one runtime erase of data the firmware does not recognize.
+It cannot leave `[0x64000, 0x6e000)`, never names a sector with the recorder's header,
+and does nothing unasked. A real meter had one such sector; what it held is not known.
 The [Web Viewer](web-viewer.md) reads exported files in the browser; it does not
 access the meter's USB interface, modify storage or flash firmware.
 

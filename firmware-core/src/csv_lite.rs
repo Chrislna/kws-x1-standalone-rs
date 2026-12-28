@@ -40,6 +40,8 @@ const MAX_GAP: u64 = 500;
 const STALLED: u64 = 1000;
 const STRIDE: usize = 8;
 const ROWS: usize = SECTOR / STRIDE - 1;
+/// Rows in a recording for each sector it can use ([`usable`]).
+pub const ROWS_PER_SECTOR: usize = ROWS;
 /// Rows in a recording with every sector free.
 pub const CAPACITY: usize = ROWS * SECTORS;
 /// A row keeps the low 16 bits of its elapsed seconds. They restart after
@@ -61,6 +63,14 @@ fn pair(bytes: &[u8]) -> [u32; 2] {
 
 pub fn owned(bytes: &[u8], index: usize) -> bool {
     index < SECTORS && bytes.len() == SECTOR && pair(bytes) == header(index)
+}
+
+/// Sectors a recording can fill: blank ones and its own. Whatever else is there
+/// stays, until [`Eraser`] is asked to clear it.
+pub fn usable(sectors: Sectors<'_>) -> usize {
+    (0..SECTORS)
+        .filter(|&i| owned(sectors[i], i) || sector_free(sectors, i))
+        .count()
 }
 
 // CRC-16/CCITT with the top bit discarded. A committed word always has
@@ -222,6 +232,30 @@ impl Recorder {
     }
 }
 
+/// What an [`Eraser`] clears. Neither ever touches the other's sectors.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clear {
+    #[default]
+    Recording,
+    /// Data this recorder did not write: another firmware's, or a header that
+    /// a power cut left half written.
+    Other,
+}
+
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+impl Clear {
+    /// The first sector to erase. One that is blank but reserved by an old log
+    /// is not erased: it frees up with the sector that reserves it.
+    pub fn first(self, sectors: Sectors<'_>) -> Option<usize> {
+        match self {
+            Self::Recording => saved(sectors),
+            Self::Other => (0..SECTORS)
+                .find(|&i| !owned(sectors[i], i) && !crate::charging_log::erased(sectors[i])),
+        }
+    }
+}
+
 /// What to do next to erase a saved recording.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,13 +264,15 @@ pub enum Erase {
     Done,
 }
 
-/// Erases a saved recording a sector at a time: readings, keys and a PD session
-/// go on in between.
+/// Erases a saved recording, or what keeps a recording out of the other sectors,
+/// a sector at a time: readings, keys and a PD session go on in between.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 #[derive(Default)]
 pub struct Eraser {
     /// When the next sector is due.
     due: Option<u64>,
+    /// What it clears.
+    what: Clear,
 }
 
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
@@ -244,25 +280,33 @@ impl Eraser {
     /// Between two sectors, each of which stops everything for up to 20 ms.
     pub const PAUSE_MS: u64 = 100;
 
-    /// Take a confirmed request: true if there is a recording to erase, which a
-    /// running one is not.
-    pub fn start(&mut self, now: u64, status: Status, sectors: Sectors<'_>) -> bool {
-        let found = status != Status::Recording && saved(sectors).is_some();
-        self.due = found.then_some(now);
-        found
+    /// Take a confirmed request: true if there is something to erase. Never while
+    /// a recording or another erase runs.
+    pub fn start(&mut self, now: u64, what: Clear, status: Status, sectors: Sectors<'_>) -> bool {
+        if self.running() || status == Status::Recording || what.first(sectors).is_none() {
+            return false;
+        }
+        self.due = Some(now);
+        self.what = what;
+        true
     }
 
     pub fn running(&self) -> bool {
         self.due.is_some()
     }
 
-    /// The next step once it is due. Only sectors with this recorder's header
-    /// are ever named; nothing else is.
+    /// What was last asked for.
+    pub fn what(&self) -> Clear {
+        self.what
+    }
+
+    /// The next step once it is due. Only what was asked for is ever named: the
+    /// sectors with this recorder's header, or those with other data.
     pub fn step(&mut self, now: u64, sectors: Sectors<'_>) -> Option<Erase> {
         if self.due.is_none_or(|due| now < due) {
             return None;
         }
-        let next = saved(sectors);
+        let next = self.what.first(sectors);
         self.due = next.map(|_| now + Self::PAUSE_MS);
         Some(next.map_or(Erase::Done, Erase::Sector))
     }

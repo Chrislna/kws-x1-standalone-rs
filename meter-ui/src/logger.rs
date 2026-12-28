@@ -2,6 +2,8 @@ use super::*;
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 use firmware_core::buttons::CsvAction;
 use firmware_core::buttons::LogFocus;
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+use firmware_core::charging_log::SECTORS;
 
 #[cfg(not(feature = "charging-logs"))]
 pub fn csv_notice<D: Target>(target: &mut D, title: &str, detail: &str) {
@@ -23,27 +25,49 @@ pub fn csv_busy<D: Target>(target: &mut D, header: &Header<'_>) {
     hint(target, header, "BACK");
 }
 
-/// What to do with the saved recording.
+/// What to do with the saved recording, if there is one, and with the other data
+/// that leaves it only `usable` sectors.
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 #[inline(never)]
-pub fn csv_options<D: Target>(target: &mut D, header: &Header<'_>, picked: CsvAction) {
+pub fn csv_options<D: Target>(
+    target: &mut D,
+    header: &Header<'_>,
+    picked: CsvAction,
+    saved: bool,
+    usable: usize,
+) {
     draw_header(target, header);
     text(
         target,
         &BOLD,
-        "SAVED RECORDING",
+        if saved {
+            "SAVED RECORDING"
+        } else {
+            "NO SAVED RECORDING"
+        },
         Point::new(LEFT, SETTINGS_BASELINE),
         HorizontalAlignment::Left,
         WHITE,
     );
-    for (i, row) in CsvAction::ALL.into_iter().enumerate() {
+    let other = SECTORS - usable;
+    let mut rows = 0;
+    for row in CsvAction::ALL {
+        if !row.offered(saved, other > 0) {
+            continue;
+        }
         let label = match row {
             CsvAction::Summary => "SUMMARY",
             CsvAction::Export => "EXPORT TO PC",
             CsvAction::Erase => "ERASE",
+            CsvAction::Free => "FREE MEMORY",
         };
-        menu_row(target, i, label, row == picked);
+        menu_row(target, rows, label, row == picked);
+        rows += 1;
     }
+    let taken = Label::starting(b"Blocks with other data: ")
+        .fixed(other as u32, 0)
+        .push(b" of 5");
+    const _: () = assert!(SECTORS == 5);
     text(
         target,
         &PLAIN,
@@ -51,8 +75,9 @@ pub fn csv_options<D: Target>(target: &mut D, header: &Header<'_>, picked: CsvAc
             CsvAction::Summary => "mAh, Wh, highest and mean",
             CsvAction::Export => "Restarts as a USB drive",
             CsvAction::Erase => "Makes room for a new one",
+            CsvAction::Free => taken.as_str(),
         },
-        Point::new(LEFT, SETTINGS_BASELINE + 4 * SETTINGS_PITCH),
+        Point::new(LEFT, SETTINGS_BASELINE + (rows as i32 + 1) * SETTINGS_PITCH),
         HorizontalAlignment::Left,
         MUTED,
     );
@@ -81,16 +106,12 @@ pub fn csv_confirm<D: Target>(
         Rectangle::new(Point::new(4, 50), Size::new(232, 21)),
         hold,
     );
-    if action == CsvAction::Erase {
-        notice(
-            target,
-            "ERASE THE RECORDING?",
-            "This cannot be undone",
-            ORANGE,
-        );
-    } else {
-        notice(target, "EXPORT TO PC?", "On a PC port, output empty", CYAN);
-    }
+    let (title, detail, color) = match action {
+        CsvAction::Erase => ("ERASE THE RECORDING?", "This cannot be undone", ORANGE),
+        CsvAction::Free => ("ERASE OTHER DATA?", "Not a recording. No undo", ORANGE),
+        _ => ("EXPORT TO PC?", "On a PC port, output empty", CYAN),
+    };
+    notice(target, title, detail, color);
     hint(target, header, "hold OK 2s  BACK cancel");
 }
 
