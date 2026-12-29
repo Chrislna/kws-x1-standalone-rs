@@ -43,7 +43,8 @@ SUMMARY, en **Battery**.
   lleve y cómo estén unidas (2S, 2P, 4S), porque los Wh son los mismos.
 - El **rendimiento** es la parte que se queda en la batería; el resto se pierde al cargar.
   De partida es un 85 %, por la prueba de un solo modelo: uno de 38,5 Wh pidió unos 45. En
-  otro puede cambiar varios puntos, y el resultado cambia lo mismo.
+  otro puede cambiar varios puntos, y el resultado cambia lo mismo. Más abajo está cómo
+  medir el de la tuya.
 - El **voltaje de celda** es de 3,7 V, el de casi todas las etiquetas. Si la tuya pone
   otro, como 3,6 o 3,85 V, usa ese.
 - Los aspiradores, las herramientas y otros aparatos suelen dar los mAh al voltaje de toda
@@ -54,8 +55,28 @@ SUMMARY, en **Battery**.
 - Solo vale para cargas. Si grabas la batería dando corriente, no hagas caso de ese valor.
   Con un móvil encendido saldrá de más, porque gasta mientras carga.
 
-Funciona en un medidor real, y el Excel pone el mismo número que sus propias celdas. Falta
-compararla con una batería vacía de capacidad conocida.
+**Medir el rendimiento de la tuya.** Hacen falta dos grabaciones seguidas, una cargándola
+y otra descargándola. De cada una se usa la Energía (Wh) del Excel.
+
+1. Con la batería al 0 %, graba la carga entera. Exporta la grabación y bórrala.
+2. Sin usarla entre medias, conéctala a la entrada del medidor y a la salida algo que
+   gaste, como un móvil o un portátil. Elige un CSV EVERY sin AUTO y empieza a mano con
+   izquierda + derecha.
+3. Deja que se apague sola. Puedes cambiar de aparato o hacerlo en varios ratos sin parar
+   la grabación, pero no conectes nada que no sea de la prueba.
+4. Rendimiento = √(Wh que salen ÷ Wh que entran). Lo que guarda = √(entran × salen), en
+   Wh. Para tenerlo en mAh, multiplica por 1000 y divide por el voltaje de la etiqueta.
+
+- Por ejemplo, una de 5.000 mAh a 7,2 V, que son 36 Wh, pidió 33,2 y dio 24,1. Sale un
+  85 % y guarda 28,3 Wh: 3.930 mAh, un 79 % de la etiqueta.
+- La cuenta supone que pierde lo mismo al cargar que al descargar, y eso no se puede saber
+  desde fuera. En ese ejemplo, si no fuera así, serían entre 3.800 y 4.250 mAh.
+- Usa aparatos que solo consuman. Con otra batería externa y un cable USB-C a C puede que
+  cargue la que no toca, y el Excel guarda la corriente sin signo: sumaría igual.
+- Con mucha potencia da algo menos. Para comparar con el tiempo, descárgala siempre igual.
+- Casi todas guardan una reserva al marcar 0 %, así que lo que falta no es solo desgaste.
+
+Funciona en un medidor real. El ejemplo es de una batería medida así.
 
 ## Aprovechar toda la memoria de la grabación
 

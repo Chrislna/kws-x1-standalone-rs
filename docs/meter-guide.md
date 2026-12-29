@@ -557,6 +557,9 @@ Its **Batería estimada (mAh)** is what a battery being charged gained, as its l
 counts it: Wh × 1000 × efficiency ÷ cell voltage, so the number of cells does not
 matter. The 85 % efficiency (chosen, from a test of one power bank) and the 3.7 V can
 be changed on the sheet. It means nothing for a discharge.
+To measure a power bank's own efficiency, record a full charge from empty and then a full
+discharge. If it loses as much each way, the efficiency is √(Wh out ÷ Wh in) and it stores
+√(Wh in × Wh out).
 
 To erase only the Lite session after copying it, use the same setup but hold
 **OK + Right** at plug-in. Release both, then hold OK alone for two seconds
