@@ -538,7 +538,12 @@ The journal
 holds 5,115 rows with all five sectors available: 1 h 25 min, 4 h 15 min,
 14 h 12 min or 42 h 37 min. Sectors holding other data are skipped, which shortens
 that; editing **CSV EVERY** shows the time there is.
-Recording never resumes automatically or replaces a saved session.
+Recording never replaces a saved session. In the INSTRUMENTS build, one that lost its
+power goes on when a load returns: 10 mA, or **End below** if higher. **Left + Right**
+goes on without waiting. The length of the cut is not known, so elapsed time continues
+from the last row and counts only what was recorded. A recording that was stopped, by
+hand or by AUTO, or that was exported does not go on; stop it before unplugging if the
+next load is not part of it. That build holds five rows fewer. Lite never resumes.
 
 Stop and disconnect the meter. Leave its output empty and set OFF/PASS.
 Hold **Left + Right** while plugging into a 5 V PC data port. Copy

@@ -126,8 +126,11 @@ impl Limits {
 const CABLE_TAG: u32 = 0x6f;
 /// Automatic CSV record: this tag in the top byte and 1 in the lowest bit for on.
 const AUTO_TAG: u32 = 0x61;
+/// The least current to go on with an interrupted recording.
+const RESUME_MA: u16 = 10;
 /// Starts a CSV recording when a load arrives, and stops it after the charge
-/// seems complete. One started or stopped by hand is left alone.
+/// seems complete. One started or stopped by hand is left alone. One that lost its
+/// power goes on with the first current, whether this is on or not.
 #[derive(Default)]
 pub struct AutoCsv {
     /// The load that is there was already seen: one recording for each.
@@ -139,14 +142,16 @@ pub struct AutoCsv {
     last: u64,
 }
 impl AutoCsv {
-    /// Take a steady reading at `ms`, with [`Session::armed`] and whether a
-    /// recording runs. True to start one, or to stop the one that runs.
+    /// Take a steady reading at `ms`, with [`Session::armed`], whether a recording
+    /// runs and whether one waits to go on. True to start one or go on with it, or
+    /// to stop the one that runs.
     pub fn step(
         &mut self,
         ms: u64,
         ma: Option<u16>,
         armed: bool,
         recording: bool,
+        waiting: bool,
         cfg: Config,
     ) -> bool {
         let load = cfg.auto_csv && armed;
@@ -161,7 +166,9 @@ impl AutoCsv {
         self.last = ms;
         let ended = ma.is_some_and(|ma| ma < cfg.end)
             && ms - *self.low.get_or_insert(ms) >= u64::from(cfg.delay) * 1000;
-        let toggles = self.running && ended || arrives && !recording;
+        // Without a load, as at a PC to export it, it keeps waiting.
+        let resumes = waiting && ma.is_some_and(|ma| ma >= cfg.end.max(RESUME_MA));
+        let toggles = self.running && ended || (arrives || resumes) && !recording;
         if toggles {
             self.running = !recording;
         }

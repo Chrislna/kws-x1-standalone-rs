@@ -1,5 +1,6 @@
 //! One session, started by hand or, if the settings say so, by a load. Never
-//! erase on start, stop, export or power loss.
+//! erase on start, stop, export or power loss. INSTRUMENTS goes on with one that lost
+//! its power ([`interrupted`]).
 //! Each slot ends with a separate commit word. Time is elapsed, not wall time.
 use crate::charging_log::{SECTOR, SECTORS, sector_free};
 use crate::settings::CsvInterval;
@@ -40,9 +41,12 @@ const MAX_GAP: u64 = 500;
 const STALLED: u64 = 1000;
 const STRIDE: usize = 8;
 const ROWS: usize = SECTOR / STRIDE - 1;
-/// Rows in a recording for each sector it can use ([`usable`]).
-pub const ROWS_PER_SECTOR: usize = ROWS;
-/// Rows in a recording with every sector free.
+/// This build goes on with a recording that a power cut interrupted.
+const RESUMES: bool = cfg!(all(feature = "instruments", not(feature = "charging-logs")));
+/// Rows this build saves in each sector a recording can use ([`usable`]). One that
+/// resumes keeps the last slot for [`OPEN`].
+pub const ROWS_PER_SECTOR: usize = ROWS - RESUMES as usize;
+/// The most rows in a recording, by any build, with every sector free.
 pub const CAPACITY: usize = ROWS * SECTORS;
 /// A row keeps the low 16 bits of its elapsed seconds. They restart after
 /// 18 h, which a reader sees as a time before the previous row's: at most
@@ -50,6 +54,16 @@ pub const CAPACITY: usize = ROWS * SECTORS;
 const RESTARTS: usize = 3;
 const TIME_LIMIT: u32 = (RESTARTS as u32 + 1) << 16;
 const MAGIC: u32 = u32::from_le_bytes(*b"XCV1");
+/// Where a sector says whether its recording was stopped: [`OPEN`] from the start,
+/// and [`CLOSED`] in the word after it once stopped. No row reads like either, so
+/// other builds end the sector there. Theirs have no mark, and are never resumed.
+const MARK: usize = ROWS * STRIDE;
+const OPEN: u32 = u32::from_le_bytes(*b"OPEN");
+/// Where [`CLOSED`] goes in the sector that [`interrupted`] names.
+pub const CLOSE_AT: usize = MARK + 4;
+pub const CLOSED: u32 = !OPEN;
+/// An erased word.
+pub const BLANK: u32 = !0;
 const fn header(index: usize) -> [u32; 2] {
     [MAGIC, !MAGIC ^ index as u32]
 }
@@ -71,6 +85,13 @@ pub fn usable(sectors: Sectors<'_>) -> usize {
     (0..SECTORS)
         .filter(|&i| owned(sectors[i], i) || sector_free(sectors, i))
         .count()
+}
+
+/// The last sector of a recording that nobody stopped: its power went, or it still
+/// runs.
+pub fn interrupted(sectors: Sectors<'_>) -> Option<usize> {
+    let last = (0..SECTORS).rev().find(|&i| owned(sectors[i], i))?;
+    (pair(&sectors[last][MARK..]) == [OPEN, BLANK]).then_some(last)
 }
 
 // CRC-16/CCITT with the top bit discarded. A committed word always has
@@ -120,7 +141,35 @@ pub enum Status {
 }
 
 impl Recorder {
-    /// Stop, or start with a row `every` so often.
+    /// This new recording, but after the last row of an interrupted one and at its
+    /// pace. How long the power was gone is not known, so its time goes on from that
+    /// row too, and the next one comes after a whole interval.
+    #[inline(never)]
+    fn resume(mut self, sectors: Sectors<'_>) -> Option<Self> {
+        self.sector = interrupted(sectors)?;
+        let disk = Disk::new(sectors);
+        (self.saved, ..) = disk.reading(disk.len().checked_sub(1)?)?;
+        if disk.len() > 1 {
+            self.every = disk.every;
+        }
+        self.start = self.last.wrapping_sub(u64::from(self.saved) * 1000);
+        self.next += u64::from(self.every.seconds()) * 1000;
+        // Nothing can follow a row that the cut left half written, nor a header
+        // without rows: the next sector can. They are read in order.
+        self.free &= u8::MAX << (self.sector + 1);
+        self.row = disk.rows[self.sector];
+        if self.row == 0 || pair(&sectors[self.sector][(self.row + 1) * STRIDE..]) != [BLANK; 2] {
+            self.row = ROWS_PER_SECTOR;
+            if self.free == 0 {
+                return None;
+            }
+        }
+        self.status = Status::Recording;
+        Some(self)
+    }
+
+    /// Stop, or start with a row `every` so often, or go on with a recording that
+    /// was interrupted before this start of the meter.
     pub fn toggle(&mut self, now: u64, every: CsvInterval, sectors: Sectors<'_>) {
         if self.status == Status::Recording {
             self.status = if self.row == 0 {
@@ -130,17 +179,10 @@ impl Recorder {
             };
             return;
         }
-        let mut free = 0u8;
-        for (i, sector) in sectors.iter().enumerate() {
-            if owned(sector, i) {
-                self.status = Status::Saved;
-                return;
-            }
-            if sector_free(sectors, i) {
-                free |= 1 << i;
-            }
-        }
-        *self = Self {
+        let free = (0..SECTORS)
+            .filter(|&i| sector_free(sectors, i))
+            .fold(0u8, |free, i| free | 1 << i);
+        let new = Self {
             every,
             free,
             sector: free.trailing_zeros() as usize,
@@ -154,6 +196,17 @@ impl Recorder {
             },
             ..Self::default()
         };
+        let next = if (0..SECTORS).all(|i| !owned(sectors[i], i)) {
+            Some(new)
+        } else if RESUMES && self.status == Status::Idle {
+            new.resume(sectors)
+        } else {
+            None
+        };
+        match next {
+            Some(next) => *self = next,
+            None => self.status = Status::Saved,
+        }
     }
 
     pub fn due(&self, ms: u64) -> bool {
@@ -191,7 +244,8 @@ impl Recorder {
             return;
         }
         let [mv, ma] = self.sums.map(|sum| (sum + self.count / 2) / self.count);
-        let elapsed = ms - self.start;
+        // A resumed recording started before the meter did.
+        let elapsed = ms.wrapping_sub(self.start);
         let seconds = u32::try_from(elapsed / 1000).unwrap_or(u32::MAX);
         if seconds >= TIME_LIMIT || seconds - self.saved > u32::from(u16::MAX) {
             self.status = Status::Full;
@@ -201,13 +255,16 @@ impl Recorder {
             self.status = Status::Failed;
             return;
         }
-        if self.row == ROWS {
+        if self.row == ROWS_PER_SECTOR {
             self.sector = self.free.trailing_zeros() as usize;
             self.row = 0;
         }
         let i = self.sector;
         if self.row == 0 {
-            if i >= SECTORS || !program(i, 0, header(i)) {
+            if i >= SECTORS
+                || !program(i, 0, header(i))
+                || RESUMES && !program(i, MARK, [OPEN, BLANK])
+            {
                 self.status = Status::Failed;
                 return;
             }
@@ -225,8 +282,8 @@ impl Recorder {
         self.count = 0;
         self.saved = seconds;
         let period = u64::from(self.every.seconds()) * 1000;
-        self.next = self.start + (elapsed / period + 1) * period;
-        if self.row == ROWS && self.free == 0 {
+        self.next = ms + period - elapsed % period;
+        if self.row == ROWS_PER_SECTOR && self.free == 0 {
             self.status = Status::Full;
         }
     }

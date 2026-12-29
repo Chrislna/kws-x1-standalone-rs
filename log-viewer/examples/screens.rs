@@ -3435,14 +3435,20 @@ mod tests {
     fn the_csv_interval_shows_how_long_a_recording_lasts() {
         let menu = drawn_text(settings_csv_interval, 1 << 2);
         assert!(menu.contains("30s"), "{menu}");
-        assert_eq!(bottom(settings_csv_interval), "OK done  lasts up to 42h37m");
+        // Resuming takes the place of a row in each sector.
+        let longest = if cfg!(feature = "instruments") {
+            "OK done  lasts up to 42h35m"
+        } else {
+            "OK done  lasts up to 42h37m"
+        };
+        assert_eq!(bottom(settings_csv_interval), longest);
         assert_eq!(bottom(settings_csv_taken), "OK done  lasts up to 3h24m");
         #[cfg(feature = "instruments")]
         {
             let menu = drawn_text(settings_csv_auto::<30>, 1 << 2);
             assert!(menu.contains("AUTO 30s"), "{menu}");
             let lasts = bottom(settings_csv_auto::<30>);
-            assert_eq!(lasts, "OK done  lasts up to 42h37m");
+            assert_eq!(lasts, longest);
             let missing = bottom(settings_csv_auto::<0>);
             assert_eq!(missing, "OK done  set STATS End below");
         }

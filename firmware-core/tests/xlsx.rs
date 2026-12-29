@@ -33,6 +33,34 @@ fn record(rows: usize, every: CsvInterval, reading: impl Fn(u64) -> (u32, u32)) 
     flash
 }
 
+/// The most rows there can be, as builds that never resume save them: without the
+/// mark that takes the last slot of each sector.
+fn filled(every: CsvInterval, reading: impl Fn(u64) -> (u32, u32)) -> Flash {
+    let mut flash = [[255; SECTOR]; SECTORS];
+    for row in 0..CAPACITY {
+        let sector = row / (CAPACITY / SECTORS);
+        let slot = row % (CAPACITY / SECTORS) + 1;
+        let magic = u32::from_le_bytes(*b"XCV1");
+        let second = row as u64 * u64::from(every.seconds());
+        let (mv, ma) = reading(second);
+        let value = mv | ma << 17;
+        let mut crc = 0xffff_u16;
+        let bytes = value.to_le_bytes().into_iter();
+        for byte in bytes.chain((second as u16).to_le_bytes()) {
+            crc ^= u16::from(byte) << 8;
+            for _ in 0..8 {
+                crc = crc << 1 ^ if crc >> 15 != 0 { 0x1021 } else { 0 };
+            }
+        }
+        let seal = u32::from(crc & 0x7fff) << 16 | u32::from(second as u16);
+        for (at, words) in [(0, [magic, !magic ^ sector as u32]), (slot, [value, seal])] {
+            flash[sector][at * 8..at * 8 + 4].copy_from_slice(&words[0].to_le_bytes());
+            flash[sector][at * 8 + 4..at * 8 + 8].copy_from_slice(&words[1].to_le_bytes());
+        }
+    }
+    flash
+}
+
 /// A phone: a steady charge that tapers off.
 fn charge(second: u64) -> (u32, u32) {
     let ma = if second < 6000 {
@@ -300,7 +328,7 @@ fn export(flash: &Flash, name: &str) -> Vec<(String, String)> {
 
 #[test]
 fn a_full_recording_becomes_a_workbook_with_four_charts() {
-    let flash = record(CAPACITY, CsvInterval::default(), charge);
+    let flash = filled(CsvInterval::default(), charge);
     let parts = export(&flash, "full.xlsx");
     let size: usize = parts
         .iter()
@@ -354,7 +382,7 @@ fn short_recordings_and_other_paces_export_too() {
 
     for every in CsvInterval::ALL {
         export(
-            &record(CAPACITY, every, charge),
+            &filled(every, charge),
             &format!("every{}.xlsx", every.seconds()),
         );
     }
@@ -398,7 +426,7 @@ fn the_same_energy_is_the_same_battery_at_any_voltage() {
 #[test]
 fn the_most_a_recording_can_hold_still_fits_its_fields() {
     let every = *CsvInterval::ALL.last().unwrap();
-    let parts = export(&record(CAPACITY, every, |_| (99_999, 32_767)), "most.xlsx");
+    let parts = export(&filled(every, |_| (99_999, 32_767)), "most.xlsx");
     let (seconds, charge, energy, measures) = summary(&parts);
     assert_eq!(seconds, f64::from((CAPACITY as u32 - 1) * 30));
     assert!(charge > 1_396_000.0 && energy > 139_000.0);

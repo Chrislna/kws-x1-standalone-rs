@@ -2,6 +2,32 @@
 
 Versión experimental para el KOWSI KWS-X1, basada en el proyecto de [kralonur](https://github.com/kralonur/kws-x1-standalone-rs) con los cambios del fork de Chrislna. No se ha probado en hardware. Conserva una versión que ya te funcione y su flasher.
 
+## La grabación sigue después de un corte
+
+Si el medidor se queda sin corriente mientras graba, la grabación ya no termina ahí. Vale
+igual si lo desenchufas, si cambias de cargador o si el cargador corta al negociar.
+
+- Al volver la corriente, sigue en cuanto pasan 10 mA, o lo que tengas en End below si es
+  más. Sale CSV CONTINUES y el punto rojo de siempre.
+- Sin consumo se queda esperando. Así puedes enchufar el medidor al ordenador y exportar
+  sin que añada filas. Izquierda + derecha la continúa sin esperar.
+- Sigue con el mismo intervalo. El medidor no tiene reloj, así que no sabe cuánto duró el
+  corte: el tiempo sigue desde la última fila y cuenta solo lo grabado. Los mAh y los Wh
+  tampoco incluyen lo que pasara con el medidor apagado.
+- En cada corte se pierde, como mucho, lo que faltaba para la siguiente fila y lo que
+  tarda en arrancar.
+- **No continúa si la paraste**, a mano o sola con AUTO al acabar la carga, ni si está
+  llena. Exportarla también la da por terminada.
+- Si terminas y desenchufas sin parar, lo siguiente que conectes se añadirá a la misma
+  grabación. Para evitarlo, páralo antes con izquierda + derecha.
+- Con AUTO encendido, una grabación que empezaste a mano y se cortó también para sola al
+  acabar la carga.
+- Las grabaciones hechas con una versión anterior no continúan. Las nuevas se leen bien
+  si vuelves atrás.
+- Caben cinco filas menos: 4 h 15 min a 3 s, igual que antes, y a 30 s 42 h 35 min.
+
+Funciona en un medidor real.
+
 ## Capacidad estimada de la batería
 
 Al grabar la carga de una batería externa, el resumen dice cuántos mAh ha ganado, contados
@@ -20,6 +46,8 @@ SUMMARY, en **Battery**.
   otro puede cambiar varios puntos, y el resultado cambia lo mismo.
 - El **voltaje de celda** es de 3,7 V, el de casi todas las etiquetas. Si la tuya pone
   otro, como 3,6 o 3,85 V, usa ese.
+- Los aspiradores, las herramientas y otros aparatos suelen dar los mAh al voltaje de toda
+  la batería, por ejemplo 14,4 o 21,6 V. Pon ese en lugar del de celda para compararlos.
 - En el Excel puedes cambiar los dos y se recalcula. En la pantalla son fijos.
 - Para ver el desgaste, repite la prueba igual cada cierto tiempo y compara: el cambio es
   más fiable que el número suelto.
@@ -178,8 +206,8 @@ fallo no se puede provocar.
   sale CSV SAVED - EXPORT FIRST y no graba.
 - Izquierda + derecha sigue funcionando. Lo que empiezas a mano no lo para, y lo que
   paras a mano no lo vuelve a empezar con la misma carga.
-- Si el medidor se apaga o se reinicia a media carga, quedan las filas guardadas y la
-  grabación no continúa.
+- Si el medidor se apaga o se reinicia a media carga, la grabación sigue al volver la
+  corriente y el consumo.
 - Una versión anterior ignora este ajuste y conserva los demás.
 
 Funciona en un medidor real.

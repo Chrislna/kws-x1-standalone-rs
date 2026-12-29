@@ -97,7 +97,17 @@ fn commit(index: usize, offset: usize, words: [u32; 2]) -> bool {
     };
     allowed
         && flash::program_blank(base, base + offset, &words[..1])
-        && flash::program_blank(base, base + offset + 4, &words[1..])
+        && (words[1] == format::BLANK || flash::program_blank(base, base + offset + 4, &words[1..]))
+}
+
+/// Mark a recording that is over, so that a power cut does not resume it. False if
+/// that failed.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+fn close() -> bool {
+    format::interrupted(sectors()).is_none_or(|i| {
+        let base = START + i * flash::SECTOR;
+        flash::program_blank(base, base + format::CLOSE_AT, &[format::CLOSED])
+    })
 }
 
 #[derive(Default)]
@@ -120,6 +130,7 @@ impl Writer {
         *self.usable.get_or_insert_with(|| format::usable(sectors()))
     }
 
+    #[inline(never)]
     pub fn toggle(&mut self, now: u64, every: firmware_core::settings::CsvInterval) {
         #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
         {
@@ -127,15 +138,25 @@ impl Writer {
             if self.eraser.running() {
                 return;
             }
-            self.message = None;
+            self.message = self.waiting().then_some("CSV CONTINUES");
         }
         self.recorder.toggle(now, every, sectors());
+        #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+        if !self.recording() {
+            self.message = None;
+        }
         self.toast_until = now + 2500;
     }
 
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     pub fn recording(&self) -> bool {
         self.recorder.status == Status::Recording
+    }
+
+    /// A recording lost its power and can go on.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    pub fn waiting(&self) -> bool {
+        self.recorder.status == Status::Idle && format::interrupted(sectors()).is_some()
     }
 
     /// There is a saved recording and nothing is using it.
@@ -205,6 +226,16 @@ impl Writer {
 
     pub async fn sample(&mut self, now: u64, mv: u32, ma: u32) -> bool {
         if self.recorder.status != Status::Recording {
+            // Stopped since the last reading, or full: as below, to write.
+            #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+            if matches!(self.recorder.status, Status::Saved | Status::Full)
+                && format::interrupted(sectors()).is_some()
+            {
+                let _bus = I2C3.lock().await;
+                if !close() {
+                    self.recorder.status = Status::Failed;
+                }
+            }
             return false;
         }
         // Between rows a reading only joins the average. To save a row, as
@@ -350,6 +381,9 @@ pub async fn boot(hclk: u32, pins: &[InputPin; 4], erase: bool, menu: bool, read
         }
         return;
     }
+    // What was exported is over: the next load would add to it otherwise.
+    #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+    close();
     let disk = format::Disk::new(sectors());
     #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
     let disk = disk.with_workbook();

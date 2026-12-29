@@ -3,13 +3,16 @@ use firmware_core::{
     buttons::{BACK, LEFT, LOG_CHORD, Navigation, OK, Page, RIGHT, SNAPSHOT_CHORD},
     charging_log::{self, SECTOR, SECTORS},
     csv_lite::{
-        BLOCK_BYTES, BLOCKS, CAPACITY, Confirm, Disk, Recorder, Sectors, Status, owned, usable,
+        BLOCK_BYTES, BLOCKS, CLOSE_AT, CLOSED, Confirm, Disk, ROWS_PER_SECTOR, Recorder, Sectors,
+        Status, interrupted, owned, usable,
     },
     settings::{CsvInterval, Settings},
 };
 
 use firmware_core::power_history::GraphTrace;
 type Flash = [[u8; SECTOR]; SECTORS];
+/// What a recording by this build holds.
+const FULL: usize = ROWS_PER_SECTOR * SECTORS;
 fn slices(f: &Flash) -> Sectors<'_> {
     f.each_ref().map(|s| s.as_slice())
 }
@@ -25,6 +28,17 @@ fn write(f: &mut Flash, sector: usize, p: usize, words: [u32; 2]) -> bool {
 
 fn sample(r: &mut Recorder, f: &mut Flash, ms: u64, mv: u32, ma: u32) {
     r.sample(ms, mv, ma, |i, p, w| write(f, i, p, w));
+    close(r, f);
+}
+
+/// As the meter does with the first reading after a recording is over.
+fn close(r: &Recorder, f: &mut Flash) {
+    if cfg!(feature = "instruments")
+        && matches!(r.status, Status::Saved | Status::Full)
+        && let Some(i) = interrupted(slices(f))
+    {
+        f[i][CLOSE_AT..].copy_from_slice(&CLOSED.to_le_bytes());
+    }
 }
 
 fn block(disk: &Disk<'_>, n: u32) -> [u8; BLOCK_BYTES] {
@@ -80,6 +94,7 @@ fn excel_csv_has_real_time_and_matches_display_power() {
     sample(&mut r, &mut f, 3620, 4998, 0);
     sample(&mut r, &mut f, 9750, 20000, 3250);
     r.toggle(9900, CsvInterval::default(), slices(&f));
+    close(&r, &mut f);
     assert!(r.status == Status::Saved);
     sample(&mut r, &mut f, 15000, 1, 1);
     let content = csv(&f);
@@ -158,16 +173,16 @@ fn fills_all_sectors_without_wrap_and_reads_straddling_rows() {
     let mut f = [[255; SECTOR]; SECTORS];
     let mut r = Recorder::default();
     r.toggle(0, CsvInterval::default(), slices(&f));
-    for n in 0..=5115 {
+    for n in 0..=FULL as u64 {
         sample(&mut r, &mut f, n * 3000, 5000, n as u32);
     }
     assert!(r.status == Status::Full);
     let s = csv(&f);
-    assert_eq!(s.lines().count(), 5116);
+    assert_eq!(s.lines().count(), FULL + 1);
     let disk = Disk::new(slices(&f));
     assert!(
         disk.curve(GraphTrace::Power)
-            .eq((0..5115_u16).map(|i| (u32::from(i) * 3, u32::from(i) * 5)))
+            .eq((0..FULL as u32).map(|i| (i * 3, i * 5)))
     );
     for (n, row) in s.lines().skip(1).enumerate() {
         let w = n * 5;
@@ -192,7 +207,7 @@ fn every_interval_fills_its_rows_and_keeps_true_times() {
         let mut r = Recorder::default();
         r.toggle(700, every, slices(&f));
         let seconds = u64::from(every.seconds());
-        for n in 0..CAPACITY as u64 {
+        for n in 0..FULL as u64 {
             assert!(r.status == Status::Recording);
             // Not due yet: joins the average only.
             sample(&mut r, &mut f, 700 + n * seconds * 1000 + 10, 5000, 100);
@@ -204,9 +219,9 @@ fn every_interval_fills_its_rows_and_keeps_true_times() {
         // At 30 s, 42 h: past the 18 h that 16 bits of seconds hold.
         assert!(
             disk.curve(GraphTrace::Current)
-                .eq((0..CAPACITY as u32).map(|n| (n * seconds as u32, 100)))
+                .eq((0..FULL as u32).map(|n| (n * seconds as u32, 100)))
         );
-        let last = format!("{:06};", (CAPACITY as u64 - 1) * seconds);
+        let last = format!("{:06};", (FULL as u64 - 1) * seconds);
         assert!(csv(&f).lines().last().unwrap().starts_with(&last));
     }
 }
@@ -420,7 +435,7 @@ fn erasing_takes_only_its_own_sectors_one_at_a_time_and_frees_the_recorder() {
 #[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 #[test]
 fn freeing_takes_only_the_other_data_and_gives_a_recording_its_sectors_back() {
-    use firmware_core::csv_lite::{Clear, Erase, Eraser, ROWS_PER_SECTOR};
+    use firmware_core::csv_lite::{Clear, Erase, Eraser};
     let run = |f: &mut Flash, status, what| {
         let mut eraser = Eraser::default();
         assert!(eraser.start(0, what, status, slices(f)));
@@ -484,6 +499,193 @@ fn freeing_takes_only_the_other_data_and_gives_a_recording_its_sectors_back() {
     assert_eq!(run(&mut f, r.status, Clear::Other), [0, 1, 2, 3, 4]);
     r.toggle(0, CsvInterval::Second1, slices(&f));
     assert!(r.status == Status::Recording);
+}
+
+/// Recordings that lost their power, and the meter's next start.
+#[cfg(all(feature = "instruments", not(feature = "charging-logs")))]
+mod cuts {
+    use super::*;
+
+    /// A row every three seconds from `ms` on, with the row's number as its current.
+    fn rows(r: &mut Recorder, f: &mut Flash, ms: u64, numbers: std::ops::Range<usize>) {
+        for (i, n) in numbers.enumerate() {
+            sample(r, f, ms + i as u64 * 3000, 5000, n as u32);
+        }
+    }
+
+    fn started(f: &Flash) -> Recorder {
+        let mut r = Recorder::default();
+        r.toggle(0, CsvInterval::Seconds3, slices(f));
+        r
+    }
+
+    fn kept(f: &Flash) -> Vec<(u32, u32)> {
+        Disk::new(slices(f)).curve(GraphTrace::Current).collect()
+    }
+
+    #[test]
+    fn a_recording_goes_on_after_its_last_row() {
+        let mut f = [[255; SECTOR]; SECTORS];
+        let mut r = started(&f);
+        assert!(interrupted(slices(&f)).is_none());
+        rows(&mut r, &mut f, 0, 0..4);
+        // The setting may have changed: the recording keeps its pace.
+        let mut r = Recorder::default();
+        assert_eq!(interrupted(slices(&f)), Some(0));
+        r.toggle(1500, CsvInterval::Seconds30, slices(&f));
+        assert!(r.status == Status::Recording && r.every == CsvInterval::Seconds3);
+        assert!(!r.stalled(2000));
+        // Only whole intervals get a row, with everything read in them.
+        for ms in (1500..4500).step_by(100) {
+            sample(
+                &mut r,
+                &mut f,
+                ms,
+                9000,
+                if ms < 3000 { 1000 } else { 2000 },
+            );
+        }
+        assert_eq!(kept(&f).len(), 4);
+        sample(&mut r, &mut f, 4500, 9000, 1500);
+        rows(&mut r, &mut f, 7500, 5..7);
+        assert_eq!(
+            kept(&f),
+            [(0, 0), (3, 1), (6, 2), (9, 3), (12, 1500), (15, 5), (18, 6)]
+        );
+        // Stopped by hand, it stays so.
+        r.toggle(11_000, CsvInterval::Seconds3, slices(&f));
+        close(&r, &mut f);
+        let before = f;
+        let mut r = started(&f);
+        assert!(r.status == Status::Saved && interrupted(slices(&f)).is_none());
+        rows(&mut r, &mut f, 0, 0..9);
+        assert_eq!(f, before);
+        assert_eq!(csv(&f).lines().count(), 8);
+    }
+
+    #[test]
+    fn a_cut_anywhere_leaves_room_for_the_same_rows() {
+        let expected: Vec<_> = (0..FULL as u32).map(|n| (n * 3, n)).collect();
+        for cut in [1, 2, 1021, 1022, 1023, 2044, 4088, 4089, FULL - 1] {
+            let mut f = [[255; SECTOR]; SECTORS];
+            rows(&mut started(&f), &mut f, 0, 0..cut);
+            let mut r = started(&f);
+            assert!(r.status == Status::Recording, "{cut}");
+            rows(&mut r, &mut f, 3000, cut..FULL + 1);
+            assert!(r.status == Status::Full && kept(&f) == expected, "{cut}");
+            assert!(started(&f).status == Status::Saved);
+        }
+        // Full, but the power went before that was marked.
+        let mut f = [[255; SECTOR]; SECTORS];
+        rows(&mut started(&f), &mut f, 0, 0..FULL);
+        f[4][CLOSE_AT..].fill(255);
+        assert_eq!(interrupted(slices(&f)), Some(4));
+        assert!(started(&f).status == Status::Saved);
+    }
+
+    #[test]
+    fn many_short_starts_add_nothing() {
+        let mut f = [[255; SECTOR]; SECTORS];
+        rows(&mut started(&f), &mut f, 0, 0..5);
+        let before = f;
+        for _ in 0..50 {
+            let mut r = started(&f);
+            for ms in (0..3000).step_by(100) {
+                sample(&mut r, &mut f, ms, 20_000, 3000);
+            }
+        }
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn a_torn_row_or_header_sends_it_to_the_next_sector() {
+        for torn in 1..8 {
+            let mut f = [[255; SECTOR]; SECTORS];
+            rows(&mut started(&f), &mut f, 0, 0..5);
+            // The fifth row, which has all of its bits but the last ones.
+            f[0][5 * 8 + torn..6 * 8].fill(255);
+            let mut r = started(&f);
+            rows(&mut r, &mut f, 3000, 4..FULL);
+            assert!(r.status == Status::Full);
+            let kept = kept(&f);
+            assert_eq!(kept.len(), 4 + 4 * ROWS_PER_SECTOR);
+            assert!(
+                kept.into_iter()
+                    .eq((0..).map(|n| (n * 3, n)).take(4 + 4 * ROWS_PER_SECTOR))
+            );
+        }
+        // A sector opened without time for a row, and one with half a header,
+        // which is nobody's.
+        for bytes in [8, 4] {
+            let mut f = [[255; SECTOR]; SECTORS];
+            rows(&mut started(&f), &mut f, 0, 0..ROWS_PER_SECTOR + 1);
+            f[1][bytes..16].fill(255);
+            if bytes == 4 {
+                f[1][CLOSE_AT - 4..].fill(255);
+            }
+            let mut r = started(&f);
+            rows(&mut r, &mut f, 3000, ROWS_PER_SECTOR..ROWS_PER_SECTOR + 9);
+            assert!(owned(&f[2], 2));
+            let expected = (0..ROWS_PER_SECTOR as u32 + 9).map(|n| (n * 3, n));
+            assert!(kept(&f).into_iter().eq(expected));
+        }
+        // Without another sector it is over.
+        let mut f = [[0; SECTOR]; SECTORS];
+        f[4].fill(255);
+        rows(&mut started(&f), &mut f, 0, 0..5);
+        f[4][5 * 8 + 3..6 * 8].fill(255);
+        let before = f;
+        let mut r = started(&f);
+        assert!(r.status == Status::Saved);
+        rows(&mut r, &mut f, 3000, 4..9);
+        // Marked now, and nothing else.
+        assert_eq!(f[4][..CLOSE_AT], before[4][..CLOSE_AT]);
+        assert!(interrupted(slices(&f)).is_none() && kept(&f).len() == 4);
+    }
+
+    #[test]
+    fn it_never_goes_back_to_a_sector_before_its_last() {
+        let mut f = [[255; SECTOR]; SECTORS];
+        f[0][100] = 0;
+        rows(&mut started(&f), &mut f, 0, 0..5);
+        assert!(owned(&f[1], 1));
+        // Freed while the recording waited.
+        f[0].fill(255);
+        let mut r = started(&f);
+        rows(&mut r, &mut f, 3000, 5..FULL);
+        assert!(r.status == Status::Full && f[0] == [255; SECTOR]);
+        let expected = (0..4 * ROWS_PER_SECTOR as u32).map(|n| (n * 3, n));
+        assert!(kept(&f).into_iter().eq(expected));
+    }
+
+    #[test]
+    fn recordings_of_other_builds_are_never_resumed() {
+        let mut f = [[255; SECTOR]; SECTORS];
+        rows(&mut started(&f), &mut f, 0, 0..5);
+        // They write no mark.
+        f[0][CLOSE_AT - 4..].fill(255);
+        let before = f;
+        let mut r = started(&f);
+        assert!(r.status == Status::Saved && interrupted(slices(&f)).is_none());
+        rows(&mut r, &mut f, 3000, 5..9);
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn it_goes_on_past_the_eighteen_hours_of_the_saved_seconds() {
+        let mut f = [[255; SECTOR]; SECTORS];
+        let mut r = Recorder::default();
+        r.toggle(0, CsvInterval::Seconds30, slices(&f));
+        for n in 0..3000 {
+            sample(&mut r, &mut f, n * 30_000, 5000, n as u32);
+        }
+        let mut r = started(&f);
+        assert!(r.every == CsvInterval::Seconds30);
+        for n in 1..=1500 {
+            sample(&mut r, &mut f, n * 30_000, 5000, 2999 + n as u32);
+        }
+        assert!(kept(&f).into_iter().eq((0..4500).map(|n| (n * 30, n))));
+    }
 }
 
 #[test]

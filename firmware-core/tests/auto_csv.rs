@@ -3,7 +3,7 @@
 #![cfg(all(feature = "instruments", not(feature = "charging-logs")))]
 use firmware_core::{
     charging_log::{SECTOR, SECTORS},
-    csv_lite::{Disk, Recorder, Sectors, Status},
+    csv_lite::{CLOSE_AT, CLOSED, Disk, Recorder, Sectors, Status, interrupted},
     lab::{AutoCsv, Config, Session},
     power_history::{GraphTrace, Sample},
     settings::{CsvInterval, Settings},
@@ -47,6 +47,18 @@ impl Meter {
         self.recorder.toggle(self.ms, every, slices(&self.flash));
     }
 
+    /// The power goes and returns: only the flash is left.
+    fn cut(&mut self) {
+        self.session = Session::default();
+        self.auto = AutoCsv::default();
+        self.recorder = Recorder::default();
+        self.ms = 1000;
+    }
+
+    fn waiting(&self) -> bool {
+        self.recorder.status == Status::Idle && interrupted(slices(&self.flash)).is_some()
+    }
+
     fn recording(&self) -> bool {
         self.recorder.status == Status::Recording
     }
@@ -65,6 +77,12 @@ impl Meter {
                         true
                     });
             }
+            if ma.is_some()
+                && matches!(self.recorder.status, Status::Saved | Status::Full)
+                && let Some(i) = interrupted(slices(&self.flash))
+            {
+                self.flash[i][CLOSE_AT..].copy_from_slice(&CLOSED.to_le_bytes());
+            }
             let sample = ma.map(|ma| Sample {
                 mv: 5000,
                 ma,
@@ -72,10 +90,15 @@ impl Meter {
             });
             self.session.sample(self.ms, sample, self.cfg, false);
             let recording = self.recording();
-            if self
-                .auto
-                .step(self.ms, ma, self.session.armed, recording, self.cfg)
-            {
+            let waiting = self.waiting();
+            if self.auto.step(
+                self.ms,
+                ma,
+                self.session.armed,
+                recording,
+                waiting,
+                self.cfg,
+            ) {
                 self.toggle();
                 self.toggles.push(self.ms);
             }
@@ -205,6 +228,69 @@ fn missing_readings_are_no_end_of_charge() {
     assert!(meter.recording());
     meter.run(2, Some(0));
     assert!(meter.recorder.status == Status::Saved);
+}
+
+#[test]
+fn a_charge_goes_on_after_a_cut_until_its_end() {
+    let mut meter = Meter::new(true);
+    meter.run(65, Some(2000));
+    let before = meter.rows();
+    meter.cut();
+    // Without a load, or with less than an end of charge, it waits.
+    meter.run(100, Some(0));
+    meter.run(100, Some(29));
+    meter.run(3, None);
+    assert!(meter.waiting() && meter.rows() == before);
+    // With the first current, not after the 5 s of a new one.
+    meter.run(1, Some(1500));
+    assert!(meter.recording());
+    meter.run(29, Some(1500));
+    meter.cut();
+    meter.run(30, Some(900));
+    assert!(meter.recording());
+    meter.run(61, Some(5));
+    assert!(meter.recorder.status == Status::Saved);
+    let rows = meter.rows();
+    assert_eq!(rows[..before.len()], before);
+    assert!(rows.windows(2).all(|pair| pair[1].0 == pair[0].0 + 3));
+    for ma in [2000, 1500, 900, 5] {
+        assert!(rows.iter().any(|row| row.1 == ma), "{ma}");
+    }
+    // It ended by itself, so another start leaves it alone.
+    let flash = meter.flash;
+    meter.cut();
+    meter.run(100, Some(2000));
+    assert!(meter.recorder.status == Status::Saved && meter.flash == flash);
+}
+
+#[test]
+fn one_started_by_hand_goes_on_without_auto_until_a_key() {
+    let mut meter = Meter::new(false);
+    // Whatever the end of charge, even without one.
+    meter.cfg.end = 0;
+    meter.toggle();
+    meter.run(30, Some(2000));
+    meter.cut();
+    meter.run(30, Some(9));
+    assert!(meter.waiting());
+    meter.run(30, Some(10));
+    meter.run(300, Some(0));
+    assert!(meter.recording());
+    meter.toggle();
+    assert!(meter.recorder.status == Status::Saved);
+    meter.run(1, Some(0));
+    meter.cut();
+    meter.run(30, Some(2000));
+    assert!(!meter.recording() && !meter.waiting());
+
+    // The key goes on with it too, without a load.
+    let mut meter = Meter::new(false);
+    meter.toggle();
+    meter.run(30, Some(2000));
+    meter.cut();
+    meter.toggle();
+    meter.run(30, Some(0));
+    assert!(meter.recording() && meter.rows().last().unwrap().1 == 0);
 }
 
 #[test]

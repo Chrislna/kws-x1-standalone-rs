@@ -71,6 +71,8 @@ SECTIONS
     /* And the cable's page, and what the saved recording's options open. */
     *(.text.*_13firmware_core3lab*5Droop3fit* .text.*_8meter_ui3lab5cable*);
     *(.text.*_8firmware8csv_lite12draw_options* .text.*_8meter_ui6logger11csv_options* .text.*_8meter_ui6logger11csv_confirm* .text.*_8meter_ui3lab11csv_summary*);
+    /* Starting a recording, or going on with one: only the meter task does. */
+    *(.text.*_8firmware8csv_lite*6Writer6toggle* .text.*_13firmware_core8csv_lite*8Recorder6resume*);
     /* What a confirmed erase does, too. */
     *(.text.*_8firmware8csv_lite*6Writer5erase* .text.*_13firmware_core8csv_lite*5Clear5first*);
     /* The PD offer lookup serves only the PD pages and the overview's protocol,

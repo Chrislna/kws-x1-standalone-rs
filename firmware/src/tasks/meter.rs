@@ -569,6 +569,7 @@ pub async fn meter_task(
                             number.map(|reading| reading.ma),
                             session.armed,
                             csv.recording(),
+                            csv.waiting(),
                             config,
                         )
                     {
